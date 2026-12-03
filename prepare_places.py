@@ -65,4 +65,47 @@ bus = (bus.rename(columns={"정류소명": "name", "Y좌표": "lat", "X좌표": 
        .drop_duplicates("name")[["name", "lat", "lon", "stop_no"]])
 bus.to_csv("data/bus_stops.csv", index=False)
 
-print(f"지하철역 {len(stations)}개, 버스정류장 {len(bus)}개 저장 완료 (data/ 폴더)")
+# ---------------------------------------------------------------- 엘리베이터
+ELEVATOR_SRC = "서울시 지하철역 엘리베이터 위치정보.csv"
+ELEVATOR_NEAR = 300  # 역 이름이 비어 있는 엘리베이터는 이 거리(m) 안의 가장 가까운 역으로
+
+
+def meters(lat1, lon1, lat2, lon2):
+    return float(np.hypot((lat1 - lat2) * 111000, (lon1 - lon2) * 88000))
+
+
+def compass(lat1, lon1, lat2, lon2):
+    """역 중심(1)에서 엘리베이터(2)가 어느 쪽인지."""
+    ang = (np.degrees(np.arctan2((lon2 - lon1) * 88000, (lat2 - lat1) * 111000)) + 360) % 360
+    return ["북쪽", "북동쪽", "동쪽", "남동쪽", "남쪽", "남서쪽", "서쪽", "북서쪽"][int((ang + 22.5) // 45) % 8]
+
+
+el = read(ELEVATOR_SRC)
+el["lon"], el["lat"] = zip(*(map(float, re.findall(r"[\d.]+", w)) for w in el["노드 WKT"]))
+el = inside(el, "lat", "lon", STATION_NEAR)
+st_xy = {r.name: (r.lat, r.lon) for r in stations.itertuples(index=False)}
+rows = []
+for r in el.itertuples(index=False):
+    name = re.sub(r"\(.*\)", "", str(r.지하철역명)).strip()
+    # 역 이름이 없거나, 다른 구의 역이거나, 적힌 역과 너무 멀면(원본 오류) 가장 가까운 역으로
+    if name not in st_xy or meters(r.lat, r.lon, *st_xy[name]) > ELEVATOR_NEAR:
+        d, name = min((meters(r.lat, r.lon, *xy), n) for n, xy in st_xy.items())
+        if d > ELEVATOR_NEAR:
+            continue
+    slat, slon = st_xy[name]
+    stop = min(((meters(r.lat, r.lon, b.lat, b.lon), b.name) for b in bus.itertuples(index=False)),
+               default=(1e9, ""))
+    landmark = stop[1] if stop[0] <= 80 else ""
+    exit_no = re.search(rf"{name}역(\d+)번출구", landmark)  # '종로3가역9번출구' 정류장 → 9번 출구
+    rows.append({"station": name, "lat": r.lat, "lon": r.lon,
+                 "side": compass(slat, slon, r.lat, r.lon),
+                 "exit": int(exit_no[1]) if exit_no else "",
+                 "landmark": "" if exit_no else landmark})
+elevators = pd.DataFrame(rows).drop_duplicates(["station", "lat", "lon"])
+elevators.to_csv("data/elevators.csv", index=False)
+
+print(f"지하철역 {len(stations)}개, 버스정류장 {len(bus)}개, "
+      f"엘리베이터 {len(elevators)}개 저장 완료 (data/ 폴더)")
+no_lift = sorted(set(stations["name"]) - set(elevators["station"]))
+if no_lift:
+    print("엘리베이터 위치 정보가 없는 역:", ", ".join(no_lift))

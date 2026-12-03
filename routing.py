@@ -65,6 +65,26 @@ def _load_places():
 
 STATIONS, BUS_STOPS, PLACES, ALIASES = _load_places()
 
+
+def _load_elevators():
+    """역 이름 → [{lat, lon, desc}]  (data/elevators.csv, 출구 번호는 근처 정류장 이름에서 알아낸 것)"""
+    path = DATA / "elevators.csv"
+    out = {}
+    if not path.exists():
+        return out
+    for r in pd.read_csv(path).itertuples(index=False):
+        if pd.notna(r.exit):
+            desc = f"{int(r.exit)}번 출구 엘리베이터"
+        elif pd.notna(r.landmark):
+            desc = f"{r.side} '{r.landmark}' 정류장 근처 엘리베이터"
+        else:
+            desc = f"{r.side} 엘리베이터"
+        out.setdefault(r.station, []).append({"lat": r.lat, "lon": r.lon, "desc": desc})
+    return out
+
+
+ELEVATORS = _load_elevators()
+
 WALK_SPEED = {"일반": 75, "교통약자": 50, "휠체어": 55}  # m/분
 TRANSFER_MIN = {"일반": 4, "교통약자": 7, "휠체어": 7}   # 환승 걷는 시간(분)
 WAIT_MIN = 3                                              # 평균 대기시간(분)
@@ -246,25 +266,54 @@ def _nearest_stations(lat, lon, k=3, limit=1500):
     return [(n, d) for d, n in ds[:k] if d <= limit]
 
 
-def _station_steps(legs, mode):
+NO_LIFT = "엘리베이터 위치 정보가 없는 역이에요. 역 안 엘리베이터 표지판을 따라가거나 역무원에게 도움을 요청하세요."
+
+
+def _entry(walk, station, dist, lift):
+    """역에 들어가거나 나올 지점. 교통약자는 걸어서 가장 가까운 엘리베이터를 고른다.
+    반환: (도보 노드, (경도, 위도), 엘리베이터 설명 또는 None)"""
+    if lift:
+        best = None
+        for e in ELEVATORS.get(station, []):
+            node = walk.snap(e["lat"], e["lon"])
+            if node in dist and (best is None or dist[node] < best[0]):
+                best = (dist[node], node, e)
+        if best:
+            e = best[2]
+            return best[1], (e["lon"], e["lat"]), e["desc"]
+    return walk.snap(*STATIONS[station]), STATIONS[station][::-1], None
+
+
+def _station_steps(legs, mode, enter=None, leave=None):
+    """enter/leave: 타는 역·내리는 역에서 쓸 (좌표, 엘리베이터 설명). 교통약자 모드에서만 넘긴다."""
     steps = []
+    lift = mode != "일반"
+    if lift:
+        xy, desc = enter
+        text = f"{desc}를 타고 승강장으로 내려가세요" if desc else NO_LIFT
+        steps.append({"kind": "lift", "meters": 0, "minutes": 2, "text": text, "coords": [xy]})
     for i, leg in enumerate(legs):
         st = leg["stations"]
         n = len(st) - 1
         mins = round(sum(SUBWAY[(a, leg["line"])][(b, leg["line"])]["minutes"]
                          for a, b in zip(st, st[1:])))
         if i > 0:
+            how = " 역 안 엘리베이터 표지판을 따라 이동하세요." if lift else ""
             steps.append({"kind": "transfer", "line": leg["line"], "meters": 0, "minutes": 0,
-                          "text": f"{st[0]}역에서 {leg['line']}으로 환승하세요",
+                          "text": f"{st[0]}역에서 {leg['line']}으로 환승하세요.{how}",
                           "coords": [STATIONS[st[0]][::-1]]})
-        lift = " 휠체어 이용자는 역 안 엘리베이터를 이용하세요." if mode == "휠체어" else ""
         steps.append({"kind": "board", "line": leg["line"], "meters": 0, "minutes": WAIT_MIN,
-                      "text": f"{st[0]}역 {leg['line']} 승강장에서 {st[1]}역 방면 열차를 타세요.{lift}",
+                      "text": f"{st[0]}역 {leg['line']} 승강장에서 {st[1]}역 방면 열차를 타세요.",
                       "station": st[0], "next": st[1],
                       "coords": [STATIONS[st[0]][::-1]]})
         steps.append({"kind": "ride", "line": leg["line"], "meters": 0, "minutes": mins,
                       "text": f"{n}개 역을 이동해 {st[-1]}역에서 내리세요 (약 {mins}분)",
                       "coords": [STATIONS[s][::-1] for s in st]})
+    if lift:
+        xy, desc = leave
+        last = legs[-1]["stations"][-1]
+        text = f"{last}역에서 {desc}를 타고 밖으로 나가세요" if desc else NO_LIFT
+        steps.append({"kind": "lift", "meters": 0, "minutes": 2, "text": text, "coords": [xy]})
     return steps
 
 
@@ -295,8 +344,9 @@ def plan(origin, dest, mode="일반", max_options=3):
             if b == a or (b, a) in seen:
                 continue
             seen.add((b, a))
-            bn = walk.snap(*STATIONS[b])
-            an = walk.snap(*STATIONS[a])
+            lift = mode != "일반"
+            bn, b_xy, b_desc = _entry(walk, b, o_dist, lift)
+            an, a_xy, a_desc = _entry(walk, a, d_dist, lift)
             if bn not in o_paths or an not in d_paths:
                 continue
             w1 = walk.real_length(o_paths[bn])
@@ -309,9 +359,10 @@ def plan(origin, dest, mode="일반", max_options=3):
             steps = []
             if w1 >= 30:
                 steps += walk_steps(walk, o_paths[bn], speed)
+                where = f"{b}역 {b_desc} 앞에" if b_desc else f"{b}역에"
                 steps.append({"kind": "info", "meters": 0, "minutes": 0,
-                              "text": f"{b}역에 도착했어요", "coords": [STATIONS[b][::-1]]})
-            steps += _station_steps(legs, mode)
+                              "text": f"{where} 도착했어요", "coords": [b_xy]})
+            steps += _station_steps(legs, mode, (b_xy, b_desc), (a_xy, a_desc))
             if w2 >= 30:
                 steps += walk_steps(walk, d_paths[an][::-1], speed)
             options.append({"kind": "subway", "meters": w1 + w2, "cost": cost,

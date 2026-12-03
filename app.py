@@ -214,25 +214,45 @@ def tab_realtime():
             st.info(err)
         for r in rows:
             st.markdown(f"**{r['방면']}**  \n{r['도착']}")
-    st.subheader("753번 버스 실시간")
+    st.subheader("버스 실시간")
     if not realtime.secret("DATA_GO_KEY"):
         st.info("버스 인증키가 없어 실시간 정보를 건너뛰었어요.")
         return
-    q = st.text_input("정류소 이름 (일부만)", placeholder="예: 연신내").strip()
-    if q:
-        try:
-            found = [s for s in realtime.bus_stops() if q in s[1]]
-        except Exception as e:
-            st.error(f"버스 정보를 불러오지 못했어요: {e}")
-            return
-        if not found:
-            st.info("해당 이름의 정류소가 없어요.")
-            return
-        pick = st.selectbox("정류소", [f"{o}. {n}" for o, n, _ in found])
-        ord_no, name, st_id = found[[f"{o}. {n}" for o, n, _ in found].index(pick)]
-        for b in realtime.bus_arrival(st_id, ord_no):
-            low = " ♿ 저상" if b["저상"] else ""
-            st.markdown(f"**{b['도착']}**{low} · 혼잡도 {b['혼잡도']}")
+    q = st.text_input("정류소 이름 (일부만)", placeholder="예: 혜화역").strip()
+    if not q:
+        return
+    try:
+        found = realtime.find_bus_stops(q)
+    except Exception as e:
+        st.error(f"버스 정보를 불러오지 못했어요: {e}")
+        return
+    if not found:
+        st.info("해당 이름의 정류소가 없어요.")
+        return
+    # 같은 이름의 정류소가 길 양쪽에 있어서 정류소 번호를 같이 보여 준다
+    labels = [f"{n} ({ars})" for n, ars in found]
+    name, ars = found[labels.index(st.selectbox("정류소", labels))]
+    low_only = st.checkbox("저상버스만 보기", value=mode() != "일반")
+    try:
+        buses = realtime.stop_arrivals(ars)
+    except Exception as e:
+        st.error(f"도착 정보를 불러오지 못했어요: {e}")
+        return
+    if buses:
+        st.caption(f"다음 정류장: {buses[0]['다음정류장']}  (길 건너편 정류소는 번호가 달라요)")
+    shown = 0
+    for b in buses:
+        arrivals = [a for a in b["도착"] if a[1] or not low_only]
+        if not arrivals:
+            continue
+        shown += 1
+        lines = "  \n".join(
+            f"{msg}{' · ♿ 저상' if low else ''}{f' · {busy}' if busy else ''}"
+            for msg, low, busy in arrivals)
+        st.markdown(f"**{b['버스']}** <span style='color:#7A6F95'>{b['방면']} 방면</span>  \n{lines}",
+                    unsafe_allow_html=True)
+    if not shown:
+        st.info("곧 오는 저상버스가 없어요." if low_only else "도착 예정인 버스가 없어요.")
 
 
 def page_home():
@@ -250,7 +270,7 @@ def page_home():
 
 # ------------------------------------------------------------------ 3. 길안내 화면
 STEP_ICON = {"walk": "🚶", "board": "🚇", "ride": "🚇", "transfer": "🔄",
-             "arrive": "📍", "info": "ℹ️"}
+             "arrive": "📍", "info": "ℹ️", "lift": "🛗"}
 
 
 def draw_map(steps, idx):
