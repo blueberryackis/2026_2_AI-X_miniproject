@@ -10,33 +10,60 @@ import pandas as pd
 DATA = Path(__file__).parent / "data"
 
 # ---------------------------------------------------------------- 장소 데이터
-# 좌표는 대략적인 위치(±100m)예요. 정확한 값으로 바꾸고 싶으면 이 표만 고치면 됩니다.
-STATIONS = {  # 역 이름: (위도, 경도)
-    "서울역": (37.5547, 126.9707), "시청": (37.5657, 126.9769),
-    "종각": (37.5702, 126.9831), "종로3가": (37.5704, 126.9921),
-    "종로5가": (37.5710, 127.0019), "동대문": (37.5711, 127.0117),
-    "을지로입구": (37.5660, 126.9822), "을지로3가": (37.5663, 126.9917),
-    "을지로4가": (37.5667, 126.9981), "동대문역사문화공원": (37.5651, 127.0079),
-    "경복궁": (37.5759, 126.9735), "안국": (37.5766, 126.9854),
-    "충무로": (37.5612, 126.9943), "광화문": (37.5710, 126.9769),
-    "서대문": (37.5658, 126.9666), "회현": (37.5588, 126.9783),
-    "명동": (37.5609, 126.9863),
-}
-LINES = {  # 호선: 역 순서
-    "1호선": ["서울역", "시청", "종각", "종로3가", "종로5가", "동대문"],
-    "2호선": ["시청", "을지로입구", "을지로3가", "을지로4가", "동대문역사문화공원"],
-    "3호선": ["경복궁", "안국", "종로3가", "을지로3가", "충무로"],
-    "4호선": ["서울역", "회현", "명동", "충무로", "동대문역사문화공원"],
-    "5호선": ["서대문", "광화문", "종로3가", "을지로4가", "동대문역사문화공원"],
+# 역·정류장 좌표는 서울시 공공데이터(prepare_places.py로 만든 data/ 파일)에서 읽어요.
+LINES = {  # 호선: 종로·중구 안의 역 순서 (실제 노선 순서 그대로, 구 밖의 역은 뺐어요)
+    "1호선": ["서울역", "시청", "종각", "종로3가", "종로5가", "동대문", "동묘앞"],
+    "2호선": ["충정로", "시청", "을지로입구", "을지로3가", "을지로4가",
+              "동대문역사문화공원", "신당"],
+    "3호선": ["독립문", "경복궁", "안국", "종로3가", "을지로3가", "충무로",
+              "동대입구", "약수"],
+    "4호선": ["혜화", "동대문", "동대문역사문화공원", "충무로", "명동", "회현", "서울역"],
+    "5호선": ["서대문", "광화문", "종로3가", "을지로4가", "동대문역사문화공원", "청구"],
+    "6호선": ["창신", "동묘앞", "신당", "청구", "약수", "버티고개"],
 }
 LINE_COLOR = {"1호선": "#0052A4", "2호선": "#00A84D", "3호선": "#EF7C1C",
-              "4호선": "#00A5DE", "5호선": "#996CAC"}
+              "4호선": "#00A5DE", "5호선": "#996CAC", "6호선": "#CD7C2F"}
 LANDMARKS = {  # 장소 이름: (위도, 경도)
     "광화문광장": (37.5720, 126.9769), "종묘": (37.5744, 126.9944),
     "탑골공원": (37.5714, 126.9883), "인사동": (37.5743, 126.9858),
     "동대문디자인플라자": (37.5671, 127.0092), "청계광장": (37.5693, 126.9779),
 }
-PLACES = {**{k: v for k, v in STATIONS.items()}, **LANDMARKS}
+
+
+def _load_places():
+    """반환: STATIONS, BUS_STOPS, PLACES, ALIASES(문장 속 이름 → PLACES의 이름)"""
+    st = pd.read_csv(DATA / "stations.csv")
+    stations = {r.name: (r.lat, r.lon) for r in st.itertuples(index=False)}
+    missing = {n for names in LINES.values() for n in names} - set(stations)
+    if missing:
+        raise RuntimeError(f"data/stations.csv에 없는 역: {missing} (prepare_places.py 확인)")
+
+    aliases = {}
+    for r in st.itertuples(index=False):
+        aliases[r.name] = r.name
+        if not r.name.endswith("역"):
+            aliases[r.name + "역"] = r.name            # '혜화역'도 '혜화'로
+        if isinstance(r.alias, str) and len(r.alias) >= 3:
+            aliases.setdefault(r.alias, r.name)        # '세종문화회관' → 광화문
+    for n in LANDMARKS:
+        aliases.setdefault(n, n)
+
+    # 버스정류장: 역 이름과 겹치는 정류장(예: '광화문역')은 역으로 안내한다
+    bus = {}
+    for r in pd.read_csv(DATA / "bus_stops.csv").itertuples(index=False):
+        name = str(r.name).replace(" ", "")
+        if name in aliases:
+            continue
+        bus[name] = (r.lat, r.lon)
+        aliases[name] = name
+        for part in name.split("."):                   # '종로2가.삼일교' → '삼일교'로도 찾기
+            if len(part) >= 3:
+                aliases.setdefault(part, name)
+    places = {**stations, **LANDMARKS, **bus}
+    return stations, bus, places, aliases
+
+
+STATIONS, BUS_STOPS, PLACES, ALIASES = _load_places()
 
 WALK_SPEED = {"일반": 75, "교통약자": 50, "휠체어": 55}  # m/분
 TRANSFER_MIN = {"일반": 4, "교통약자": 7, "휠체어": 7}   # 환승 걷는 시간(분)

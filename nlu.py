@@ -1,36 +1,40 @@
 """'종로3가역에서 출발해서 광화문역까지 가고싶어' 같은 문장에서 출발지·도착지를 찾는다."""
-from routing import PLACES
+from routing import ALIASES
 
 # 긴 이름부터 찾아야 '광화문광장'이 '광화문'으로 잘못 잡히지 않는다
-_NAMES = sorted(PLACES, key=len, reverse=True)
+_NAMES = sorted(ALIASES, key=len, reverse=True)
+_SUFFIX = ("버스정류장", "버스정류소", "정류장", "정류소", "역")
 _ORIGIN = ("에서", "부터")
-_DEST = ("까지", "으로", "로", "에")
+_DEST = ("까지", "으로", "로", "에", "가고", "가는", "갈")
 
 
 def find_places(text):
     """문장 속 장소를 나온 순서대로 [(이름, 역할)] 로 돌려준다. 역할: 'origin'/'dest'/None"""
+    text = text.replace(" ", "")  # '혜화 역', '종로 3가'처럼 띄어 써도 찾기
     taken = [False] * len(text)
     found = []
-    for name in _NAMES:
+    for alias in _NAMES:
         start = 0
         while True:
-            i = text.find(name, start)
+            i = text.find(alias, start)
             if i < 0:
                 break
-            span = range(i, i + len(name))
+            span = range(i, i + len(alias))
             if not any(taken[j] for j in span):
                 for j in span:
                     taken[j] = True
-                tail = text[i + len(name):]
-                if tail.startswith("역"):
-                    tail = tail[1:]
+                tail = text[i + len(alias):]
+                for s in _SUFFIX:
+                    if tail.startswith(s):
+                        tail = tail[len(s):]
+                        break
                 role = None
                 if tail.startswith(_ORIGIN):
                     role = "origin"
                 elif tail.startswith(_DEST):
                     role = "dest"
-                found.append((i, name, role))
-            start = i + len(name)
+                found.append((i, ALIASES[alias], role))
+            start = i + len(alias)
     found.sort()
     return [(n, r) for _, n, r in found]
 

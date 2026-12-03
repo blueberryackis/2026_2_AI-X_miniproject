@@ -2,24 +2,39 @@
 import io
 import os
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import requests
 import streamlit as st
 
 SUBWAY_ID = {"1호선": "1001", "2호선": "1002", "3호선": "1003",
-             "4호선": "1004", "5호선": "1005"}
+             "4호선": "1004", "5호선": "1005", "6호선": "1006"}
 BUS_BASE = "http://ws.bus.go.kr/api/rest/arrive"
 BUS_ROUTE_ID = "100100118"  # 753번
+ENV_FILE = Path(__file__).parent / ".env"
+
+
+def _dotenv():
+    """.env 파일의 KEY = "값" 줄들을 읽는다 (파일이 없으면 빈 dict)."""
+    vals = {}
+    if ENV_FILE.exists():
+        for line in ENV_FILE.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            vals[k.strip()] = v.strip().strip('"').strip("'")
+    return vals
 
 
 def secret(name):
-    """키는 코드에 쓰지 않고 Streamlit secrets 또는 환경변수에서 읽는다."""
+    """키는 코드에 쓰지 않고 Streamlit secrets → 환경변수 → .env 파일 순서로 찾는다."""
     try:
         if name in st.secrets:
             return st.secrets[name]
     except Exception:
         pass
-    return os.getenv(name, "")
+    return os.getenv(name) or _dotenv().get(name, "")
 
 
 # ---------------------------------------------------------------- 지하철
@@ -30,6 +45,7 @@ def subway_arrivals(station, line=None, toward=None):
     key = secret("SEOUL_SUBWAY_KEY")
     if not key:
         return [], "지하철 인증키가 없어 실시간 정보를 건너뛰었어요."
+    station = station.removesuffix("역")  # API는 '서울역'이 아니라 '서울'로 찾는다
     url = (f"http://swopenapi.seoul.go.kr/api/subway/{key}/json/"
            f"realtimeStationArrival/0/20/{station}")
     try:

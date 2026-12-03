@@ -119,7 +119,8 @@ def handle(text):
     origin, dest = nlu.parse(text, S.pending)
     S.pending = {"origin": origin, "dest": dest}
     S.options = []
-    names = "、".join(list(routing.STATIONS)[:8]) + " 등"
+    names = (f"지하철역 {len(routing.STATIONS)}곳, 버스정류장 {len(routing.BUS_STOPS)}곳 — 예: "
+             + "、".join(list(routing.STATIONS)[:6]) + " 등")
     if not origin and not dest:
         add("assistant", f"출발지와 도착지를 알려 주세요. 예: 종로3가역에서 광화문역까지 가고 싶어.\n\n"
                          f"지금은 서울 종로·중구 일대만 안내해요 ({names}).")
