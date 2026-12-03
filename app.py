@@ -265,12 +265,13 @@ def draw_map(steps, idx):
         else:
             color, width = [150, 130, 190], 4
         paths.append({"path": [list(c) for c in s["coords"]], "color": color, "width": width})
-    lon, lat = cur["coords"][0]
+    lon, lat = (float(v) for v in cur["coords"][0])
+    px = pdk.types.String("pixels")  # 그냥 "pixels"라고 쓰면 pydeck이 계산식으로 바꿔서 점이 화면을 덮어요
     layers = [
         pdk.Layer("PathLayer", paths, get_path="path", get_color="color",
-                  get_width="width", width_units="pixels"),
+                  get_width="width", width_units=px),
         pdk.Layer("ScatterplotLayer", [{"p": [lon, lat]}], get_position="p",
-                  get_radius=14, radius_units="pixels", get_fill_color=[255, 90, 95],
+                  get_radius=14, radius_units=px, get_fill_color=[255, 90, 95],
                   get_line_color=[255, 255, 255], stroked=True, line_width_min_pixels=3),
     ]
     deck = pdk.Deck(
