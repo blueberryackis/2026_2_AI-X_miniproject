@@ -1,0 +1,6 @@
+streamlit
+pandas
+streamlit-geolocation
+streamlit-autorefresh
+folium
+streamlit-folium
