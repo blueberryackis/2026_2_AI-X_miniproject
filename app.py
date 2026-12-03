@@ -337,3 +337,6 @@ def finish(arrived=True):
 
 # ------------------------------------------------------------------ 시작
 {"login": page_login, "home": page_home, "guide": page_guide}[S.page]()
+
+
+
