@@ -1,14 +1,22 @@
 """PaceGuide - 교통약자도 편한 대중교통 길안내 (Streamlit)"""
 import hashlib
+import html
 import json
+import time
 
-import pydeck as pdk
 import streamlit as st
 import streamlit.components.v1 as components
 
 import nlu
+import places
 import realtime
 import routing
+import transit
+
+try:  # 브라우저 GPS 위치 읽기 (pip install streamlit-js-eval). 없으면 GPS 출발 기능만 꺼진다.
+    from streamlit_js_eval import get_geolocation
+except ImportError:
+    get_geolocation = None
 
 st.set_page_config(page_title="PaceGuide", page_icon="🚇", layout="centered")
 
@@ -52,7 +60,7 @@ st.markdown(CSS, unsafe_allow_html=True)
 DEFAULTS = {"page": "login", "user_type": "일반", "wheelchair": False, "voice": True,
             "nickname": "", "messages": [], "pending": {}, "options": [],
             "route": None, "step": 0, "speak_auto": False, "farewell": "",
-            "last_audio": ""}
+            "last_audio": "", "gps": None, "use_gps": False}
 for k, v in DEFAULTS.items():
     st.session_state.setdefault(k, v)
 S = st.session_state
@@ -67,12 +75,20 @@ def go(page):
     st.rerun()
 
 
+def embed(page, height):
+    """HTML 조각을 화면에 넣는다 (새 버전은 st.iframe, 옛 버전은 components.html)."""
+    if hasattr(st, "iframe"):
+        st.iframe(page, height=height)
+    else:
+        components.html(page, height=height)
+
+
 # ------------------------------------------------------------------ 음성 안내 (브라우저 읽어주기)
 def speak_widget(text, auto):
     """브라우저의 음성합성으로 읽어 준다. 스마트폰은 버튼을 눌러야 소리가 나는 경우가 있어요."""
     t = json.dumps(text, ensure_ascii=False)
     auto_js = "go();" if auto and S.voice else ""
-    components.html(f"""
+    embed(f"""
     <button onclick="go()" style="width:100%;padding:10px;border-radius:12px;border:1px solid #4B1F8C;
       background:#fff;color:#4B1F8C;font-size:15px;font-weight:600;font-family:sans-serif">🔊 다시 듣기</button>
     <script>
@@ -93,7 +109,11 @@ def topbar():
 
 
 def route_card(o, recommended):
-    if o["kind"] == "walk":
+    if "badges" in o:  # 서울 전체 길찾기(transit.py) 결과
+        badges = "".join(f'<span class="bd" style="background:{c}">{html.escape(str(n))}</span>'
+                         for n, c in o["badges"])
+        sub = o["sub"]
+    elif o["kind"] == "walk":
         badges = '<span class="bd">도보</span>'
         sub = f"걸어서 {round(o['meters'])}m"
     else:
@@ -116,35 +136,64 @@ def add(role, text):
 def handle(text):
     """사용자 말을 해석해서 답하고, 필요하면 경로를 찾는다."""
     add("user", text)
-    origin, dest = nlu.parse(text, S.pending)
-    S.pending = {"origin": origin, "dest": dest}
+    o_name, d_name = nlu.parse(text, S.pending)
     S.options = []
-    names = (f"지하철역 {len(routing.STATIONS)}곳, 버스정류장 {len(routing.BUS_STOPS)}곳 — 예: "
-             + "、".join(list(routing.STATIONS)[:6]) + " 등")
-    if not origin and not dest:
-        add("assistant", f"출발지와 도착지를 알려 주세요. 예: 종로3가역에서 광화문역까지 가고 싶어.\n\n"
-                         f"지금은 서울 종로·중구 일대만 안내해요 ({names}).")
+    # 도착지만 말했고 GPS 위치를 알고 있으면 현재 위치에서 출발 (네이버 지도처럼)
+    if d_name and not o_name and S.gps:
+        o_name = nlu.HERE
+
+    def resolve(name):
+        if name == nlu.HERE:
+            return S.gps
+        return places.resolve(name)  # 앱 데이터에 없으면 카카오 장소 검색
+
+    origin, dest = resolve(o_name), resolve(d_name)
+    missing = [n for n, p in ((o_name, origin), (d_name, dest)) if n and not p]
+    S.pending = {"origin": o_name if origin else None, "dest": d_name if dest else None}
+
+    def label(p):
+        return f"{p['name']} ({p['address']})" if p.get("address") else p["name"]
+
+    if nlu.HERE in missing:
+        add("assistant", "현재 위치를 아직 몰라요. 위의 **📍 내 위치 사용**을 켜고 위치 권한을 허용해 주세요. "
+                         "또는 출발지 이름을 알려 주세요.")
+    elif missing:
+        add("assistant", f"'{missing[0]}'(이)라는 장소를 찾지 못했어요. 가게·건물 이름이나 주소로 다시 알려 주세요.")
+    elif not origin and not dest:
+        add("assistant", "출발지와 도착지를 알려 주세요.\n\n"
+                         "예: 혜화역에서 광화문까지 / 서울대병원에서 명동교자까지 가고 싶어")
     elif not origin:
-        add("assistant", f"{dest}까지 가시는군요. 어디에서 출발하시나요?")
+        add("assistant", f"{label(dest)}까지 가시는군요. 어디에서 출발하시나요?")
     elif not dest:
-        add("assistant", f"{origin}에서 출발하시는군요. 어디로 가시나요?")
-    elif origin == dest:
+        add("assistant", f"{label(origin)}에서 출발하시는군요. 어디로 가시나요?")
+    elif (origin["lat"], origin["lon"]) == (dest["lat"], dest["lon"]):
         add("assistant", "출발지와 도착지가 같아요. 다시 알려 주세요.")
         S.pending = {}
     else:
-        options = routing.plan(origin, dest, mode())
         S.pending = {}
+        both_in_area = (routing.in_area(origin["lat"], origin["lon"])
+                        and routing.in_area(dest["lat"], dest["lon"]))
+        try:  # 서울 전체: 도보·버스·지하철 (ODsay)
+            options = transit.search(origin, dest, mode())
+        except transit.TransitError as e:
+            # ODsay를 못 쓰면 종로·중구 안에서는 자체 엔진(도보·지하철)으로
+            options = routing.plan(origin, dest, mode()) if both_in_area else []
+            if not options:
+                add("assistant", f"출발 {label(origin)}\n\n도착 {label(dest)}\n\n"
+                                 f"경로를 찾지 못했어요. ({e})")
+                return
         if not options:
-            add("assistant", f"{origin}에서 {dest}까지 갈 수 있는 경로를 찾지 못했어요.")
+            add("assistant", f"{origin['name']}에서 {dest['name']}까지 갈 수 있는 경로를 찾지 못했어요.")
         else:
             S.options = options
             who = {"일반": "", "교통약자": " (걷는 거리와 환승을 줄인 순서)",
                    "휠체어": " (육교·지하도를 피하고 환승을 줄인 순서)"}[mode()]
-            add("assistant", f"{origin} → {dest} 경로를 찾았어요{who}. 아래에서 고르면 안내를 시작합니다.")
+            add("assistant", f"출발 {label(origin)}\n\n도착 {label(dest)}\n\n"
+                             f"경로를 찾았어요{who}. 아래에서 고르면 안내를 시작합니다.")
 
 
 def start_guide(option):
-    S.route = option
+    S.route = {**option, "id": int(time.time())}  # id: 지도에 이번 안내의 이동 동선을 따로 저장하려고
     S.step = 0
     S.speak_auto = True
     go("guide")
@@ -167,12 +216,36 @@ def page_login():
         if not S.messages:
             who = f"{S.nickname}님, " if S.nickname else ""
             add("assistant", f"{who}안녕하세요! 어디에서 어디로 가시나요?\n\n"
-                             "예: “종로3가역에서 광화문역까지 가고 싶어”")
+                             "예: “혜화역에서 명동교자까지 가고 싶어”")
         go("home")
 
 
 # ------------------------------------------------------------------ 2. 채팅 화면
+def gps_box():
+    """📍 내 위치 사용: 켜면 브라우저에 위치를 물어보고, 받은 좌표를 출발지로 쓸 수 있게 저장한다."""
+    if get_geolocation is None:
+        st.caption("📍 내 위치 기능을 쓰려면 `pip install streamlit-js-eval` 후 다시 실행해 주세요.")
+        return
+    S.use_gps = st.toggle("📍 내 위치 사용", S.use_gps)
+    if not S.use_gps:
+        S.gps = None
+        return
+    loc = get_geolocation(component_key="gps")
+    if loc and "coords" in loc:
+        lat, lon = loc["coords"]["latitude"], loc["coords"]["longitude"]
+        if not S.gps or (round(S.gps["lat"], 4), round(S.gps["lon"], 4)) != (round(lat, 4), round(lon, 4)):
+            S.gps = {"name": nlu.HERE, "lat": lat, "lon": lon,
+                     "address": places.address_of(round(lat, 5), round(lon, 5))}
+    elif loc and "error" in loc:
+        st.warning("위치를 가져오지 못했어요. 브라우저 위치 권한을 허용했는지 확인해 주세요.")
+    if S.gps:
+        st.caption(f"📍 {S.gps['address'] or '현재 위치'} — 도착지만 말하면 여기서 출발해요.")
+    else:
+        st.caption("위치를 찾는 중이에요… (처음에는 브라우저가 위치 권한을 물어봐요)")
+
+
 def tab_chat():
+    gps_box()
     for m in S.messages:
         with st.chat_message(m["role"]):
             st.write(m["content"])
@@ -270,37 +343,93 @@ def page_home():
 
 # ------------------------------------------------------------------ 3. 길안내 화면
 STEP_ICON = {"walk": "🚶", "board": "🚇", "ride": "🚇", "transfer": "🔄",
-             "arrive": "📍", "info": "ℹ️", "lift": "🛗"}
+             "arrive": "📍", "info": "ℹ️", "lift": "🛗", "bus_board": "🚌", "bus_ride": "🚌"}
+
+
+MAP_HTML = """
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+  #map { height: 330px; border-radius: 18px; }
+  #bar { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 13px; color: #5d5278; }
+  #bar span { flex: 1; }
+  #bar button { border: 1px solid #4B1F8C; background: #fff; color: #4B1F8C; border-radius: 10px;
+                padding: 6px 10px; font-weight: 600; font-size: 13px; }
+</style>
+<div id="map"></div>
+<div id="bar"><span id="info">📍 내 위치를 찾는 중…</span>
+  <button id="follow">내 위치 따라가기</button><button id="clear">동선 지우기</button></div>
+<script>
+const STEPS = __STEPS__, IDX = __IDX__, KEY = "paceguide_trail___RID__";
+const map = L.map("map");
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            {maxZoom: 19, attribution: "© OpenStreetMap"}).addTo(map);
+const ll = c => [c[1], c[0]];
+STEPS.forEach((s, i) => {
+  if (s.coords.length < 2) return;
+  const now = i === IDX, ride = s.kind.includes("ride");
+  L.polyline(s.coords.map(ll), {
+    color: now ? "#FF5A5F" : (s.color || (ride ? "#4B1F8C" : "#9682BE")),
+    weight: now ? 8 : (ride ? 6 : 4), opacity: now ? 1 : 0.75,
+    dashArray: s.kind === "walk" && !now ? "2 8" : null, lineCap: "round"}).addTo(map);
+});
+const cur = STEPS[IDX].coords.map(ll), target = cur[cur.length - 1];
+const end = STEPS[STEPS.length - 1].coords[0];
+L.circleMarker(ll(end), {radius: 7, color: "#fff", weight: 2, fillColor: "#2B1A4A", fillOpacity: 1})
+  .addTo(map).bindTooltip("도착");
+L.circleMarker(cur[0], {radius: 9, color: "#fff", weight: 3, fillColor: "#FF5A5F", fillOpacity: 1}).addTo(map);
+if (cur.length > 1) map.fitBounds(cur, {padding: [30, 30], maxZoom: 17}); else map.setView(cur[0], 17);
+
+// ---- 실시간 내 위치 + 지나온 동선 (브라우저에 저장되어 다음 단계로 넘어가도 유지돼요)
+function meters(a, b) {
+  const r = 6371000, p = Math.PI / 180, dp = (b[0] - a[0]) * p, dl = (b[1] - a[1]) * p;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(a[0] * p) * Math.cos(b[0] * p) * Math.sin(dl / 2) ** 2;
+  return 2 * r * Math.asin(Math.sqrt(h));
+}
+let trail = [];
+try { trail = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) {}
+const trailLine = L.polyline(trail, {color: "#1E88E5", weight: 5, opacity: 0.6}).addTo(map);
+let me = null, ring = null, follow = false;
+const info = document.getElementById("info");
+document.getElementById("follow").onclick = e => {
+  follow = !follow; e.target.textContent = follow ? "따라가기 끄기" : "내 위치 따라가기";
+  if (follow && me) map.setView(me.getLatLng(), 17);
+};
+document.getElementById("clear").onclick = () => {
+  trail = []; trailLine.setLatLngs([]); try { localStorage.removeItem(KEY); } catch (e) {}
+};
+function onPos(p) {
+  const pos = [p.coords.latitude, p.coords.longitude], acc = p.coords.accuracy;
+  if (!me) {
+    ring = L.circle(pos, {radius: acc, color: "#1E88E5", weight: 1, fillOpacity: 0.08}).addTo(map);
+    me = L.circleMarker(pos, {radius: 8, color: "#fff", weight: 3, fillColor: "#1E88E5", fillOpacity: 1}).addTo(map);
+  } else { me.setLatLng(pos); ring.setLatLng(pos).setRadius(acc); }
+  const last = trail[trail.length - 1];
+  if (acc < 60 && (!last || meters(last, pos) > 5)) {   // 부정확한 위치는 동선에 넣지 않는다
+    trail.push(pos); if (trail.length > 3000) trail.shift();
+    trailLine.setLatLngs(trail);
+    try { localStorage.setItem(KEY, JSON.stringify(trail)); } catch (e) {}
+  }
+  info.textContent = `📍 이번 안내 끝 지점까지 약 ${Math.round(meters(pos, target))}m · 정확도 ±${Math.round(acc)}m`;
+  if (follow) map.panTo(pos);
+}
+if (navigator.geolocation) {
+  navigator.geolocation.watchPosition(onPos,
+    err => { info.textContent = "📍 위치를 가져올 수 없어요 (위치 권한 · https 접속 확인)"; },
+    {enableHighAccuracy: true, maximumAge: 3000, timeout: 20000});
+} else { info.textContent = "📍 이 브라우저는 위치 기능을 지원하지 않아요"; }
+</script>
+"""
 
 
 def draw_map(steps, idx):
-    paths, cur = [], steps[idx]
-    for i, s in enumerate(steps):
-        if len(s["coords"]) < 2:
-            continue
-        if i == idx:
-            color, width = [255, 90, 95], 9
-        elif s["kind"] == "ride":
-            color, width = [75, 31, 140], 6
-        else:
-            color, width = [150, 130, 190], 4
-        paths.append({"path": [list(c) for c in s["coords"]], "color": color, "width": width})
-    lon, lat = (float(v) for v in cur["coords"][0])
-    px = pdk.types.String("pixels")  # 그냥 "pixels"라고 쓰면 pydeck이 계산식으로 바꿔서 점이 화면을 덮어요
-    layers = [
-        pdk.Layer("PathLayer", paths, get_path="path", get_color="color",
-                  get_width="width", width_units=px),
-        pdk.Layer("ScatterplotLayer", [{"p": [lon, lat]}], get_position="p",
-                  get_radius=14, radius_units=px, get_fill_color=[255, 90, 95],
-                  get_line_color=[255, 255, 255], stroked=True, line_width_min_pixels=3),
-    ]
-    deck = pdk.Deck(
-        layers=layers, initial_view_state=pdk.ViewState(latitude=lat, longitude=lon, zoom=15),
-        map_style="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json")
-    try:
-        st.pydeck_chart(deck, height=300)
-    except TypeError:
-        st.pydeck_chart(deck)
+    """경로 + 현재 단계(빨강) + 실시간 내 위치(파랑 점) + 지나온 동선(파랑 선). 지도 키 필요 없음."""
+    slim = [{"kind": s["kind"], "color": s.get("color"),
+             "coords": [[float(a), float(b)] for a, b in s["coords"]]} for s in steps]
+    page = (MAP_HTML.replace("__STEPS__", json.dumps(slim))
+            .replace("__IDX__", str(idx)).replace("__RID__", str(S.route.get("id", 0))))
+    embed(page, height=380)
 
 
 def page_guide():
@@ -324,6 +453,16 @@ def page_guide():
         rows, err = realtime.subway_arrivals(cur["station"], cur["line"], cur["next"])
         body = "<br>".join(f"{r['방면']} · {r['도착']}" for r in rows) if rows else err
         st.markdown(f'<div class="rt"><b>실시간 열차</b><br>{body}</div>', unsafe_allow_html=True)
+    elif cur["kind"] == "bus_board" and cur.get("ars"):  # 버스: 탈 노선의 도착·저상버스 정보
+        try:
+            rows = [b for b in realtime.stop_arrivals(cur["ars"]) if b["버스"] in cur["buses"]]
+            body = "<br>".join(
+                f"<b>{b['버스']}</b> " + " / ".join(
+                    f"{msg}{' ♿저상' if low else ''}" for msg, low, _ in b["도착"]) for b in rows
+            ) or "도착 정보가 없어요."
+        except Exception:
+            body = "실시간 버스 정보를 불러오지 못했어요."
+        st.markdown(f'<div class="rt"><b>실시간 버스</b><br>{body}</div>', unsafe_allow_html=True)
 
     speak_widget(cur["text"], auto=S.speak_auto)
     S.speak_auto = False

@@ -1,7 +1,7 @@
 streamlit>=1.40
-pydeck
 pandas
 numpy
 networkx
 requests
 SpeechRecognition
+streamlit-js-eval

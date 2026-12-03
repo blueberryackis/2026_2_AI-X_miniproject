@@ -80,22 +80,28 @@ def compass(lat1, lon1, lat2, lon2):
     return ["북쪽", "북동쪽", "동쪽", "남동쪽", "남쪽", "남서쪽", "서쪽", "북서쪽"][int((ang + 22.5) // 45) % 8]
 
 
+# 엘리베이터는 서울 전체 역에 대해 만든다 (서울 전체 길찾기에서 쓰도록)
 el = read(ELEVATOR_SRC)
 el["lon"], el["lat"] = zip(*(map(float, re.findall(r"[\d.]+", w)) for w in el["노드 WKT"]))
-el = inside(el, "lat", "lon", STATION_NEAR)
-st_xy = {r.name: (r.lat, r.lon) for r in stations.itertuples(index=False)}
+all_st = read(STATION_SRC)
+all_st["name"] = [re.sub(r"\(.*\)", "", n).strip() for n in all_st["역사명"]]
+all_st = all_st.groupby("name")[["위도", "경도"]].mean()
+st_xy = {n: (r.위도, r.경도) for n, r in all_st.iterrows()}
+all_bus = read(BUS_SRC)
+b_lat, b_lon = all_bus["Y좌표"].to_numpy(), all_bus["X좌표"].to_numpy()
+b_name = all_bus["정류소명"].astype(str).str.replace(" ", "").to_numpy()
 rows = []
 for r in el.itertuples(index=False):
     name = re.sub(r"\(.*\)", "", str(r.지하철역명)).strip()
-    # 역 이름이 없거나, 다른 구의 역이거나, 적힌 역과 너무 멀면(원본 오류) 가장 가까운 역으로
+    # 역 이름이 없거나, 적힌 역과 너무 멀면(원본 오류) 가장 가까운 역으로
     if name not in st_xy or meters(r.lat, r.lon, *st_xy[name]) > ELEVATOR_NEAR:
         d, name = min((meters(r.lat, r.lon, *xy), n) for n, xy in st_xy.items())
         if d > ELEVATOR_NEAR:
             continue
     slat, slon = st_xy[name]
-    stop = min(((meters(r.lat, r.lon, b.lat, b.lon), b.name) for b in bus.itertuples(index=False)),
-               default=(1e9, ""))
-    landmark = stop[1] if stop[0] <= 80 else ""
+    gaps = np.hypot((b_lat - r.lat) * 111000, (b_lon - r.lon) * 88000)
+    k = int(gaps.argmin())
+    landmark = b_name[k] if gaps[k] <= 80 else ""
     exit_no = re.search(rf"{name}역(\d+)번출구", landmark)  # '종로3가역9번출구' 정류장 → 9번 출구
     rows.append({"station": name, "lat": r.lat, "lon": r.lon,
                  "side": compass(slat, slon, r.lat, r.lon),
@@ -108,4 +114,5 @@ print(f"지하철역 {len(stations)}개, 버스정류장 {len(bus)}개, "
       f"엘리베이터 {len(elevators)}개 저장 완료 (data/ 폴더)")
 no_lift = sorted(set(stations["name"]) - set(elevators["station"]))
 if no_lift:
-    print("엘리베이터 위치 정보가 없는 역:", ", ".join(no_lift))
+    print("종로·중구에서 엘리베이터 위치 정보가 없는 역:", ", ".join(no_lift))
+print(f"엘리베이터 정보가 있는 역 (서울 전체): {elevators['station'].nunique()}개")

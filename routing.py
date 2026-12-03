@@ -317,12 +317,20 @@ def _station_steps(legs, mode, enter=None, leave=None):
     return steps
 
 
+def in_area(lat, lon, limit=300):
+    """종로·중구 도보 데이터 안(가장 가까운 보행 노드가 limit m 이내)인지."""
+    walk = get_walk()
+    n_lon, n_lat = walk.xy[walk.snap(lat, lon)]
+    return _dist(lat, lon, n_lat, n_lon) <= limit
+
+
 def plan(origin, dest, mode="일반", max_options=3):
-    """출발·도착 장소 이름으로 경로 후보를 만든다 (추천 순서)."""
+    """출발·도착 장소로 경로 후보를 만든다 (추천 순서).
+    origin, dest: {"name", "lat", "lon"} (places.resolve 결과)"""
     walk = get_walk()
     speed = WALK_SPEED[mode]
-    o_lat, o_lon = PLACES[origin]
-    d_lat, d_lon = PLACES[dest]
+    o_lat, o_lon = origin["lat"], origin["lon"]
+    d_lat, d_lon = dest["lat"], dest["lon"]
     o_node, o_dist, o_paths = walk.from_point(o_lat, o_lon, mode)
     d_node, d_dist, d_paths = walk.from_point(d_lat, d_lon, mode)
     mult = 1 if mode == "일반" else 1.5   # 약자는 걷는 시간을 더 무겁게 본다
@@ -382,5 +390,5 @@ def plan(origin, dest, mode="일반", max_options=3):
             uniq.append(o)
     for o in uniq:
         o["steps"].append({"kind": "arrive", "meters": 0, "minutes": 0,
-                           "text": f"{dest}에 도착했어요", "coords": [PLACES[dest][::-1]]})
+                           "text": f"{dest['name']}에 도착했어요", "coords": [(d_lon, d_lat)]})
     return uniq[:max_options]
