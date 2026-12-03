@@ -230,10 +230,12 @@ def gps_box():
     if not S.use_gps:
         S.gps = None
         return
-    loc = get_geolocation(component_key="gps")
+    # 컴포넌트 이름이 S.gps와 같으면 브라우저 응답이 S.gps를 덮어써서 다른 이름을 쓴다
+    loc = get_geolocation(component_key="geo_reader")
     if loc and "coords" in loc:
         lat, lon = loc["coords"]["latitude"], loc["coords"]["longitude"]
-        if not S.gps or (round(S.gps["lat"], 4), round(S.gps["lon"], 4)) != (round(lat, 4), round(lon, 4)):
+        old = S.gps if isinstance(S.gps, dict) and "lat" in S.gps else None
+        if not old or (round(old["lat"], 4), round(old["lon"], 4)) != (round(lat, 4), round(lon, 4)):
             S.gps = {"name": nlu.HERE, "lat": lat, "lon": lon,
                      "address": places.address_of(round(lat, 5), round(lon, 5))}
     elif loc and "error" in loc:
