@@ -291,7 +291,9 @@ def _station_steps(legs, mode, enter=None, leave=None):
     if lift:
         xy, desc = enter
         text = f"{desc}를 타고 승강장으로 내려가세요" if desc else NO_LIFT
-        steps.append({"kind": "lift", "meters": 0, "minutes": 2, "text": text, "coords": [xy]})
+        first = legs[0]["stations"][0]
+        steps.append({"kind": "lift", "meters": 0, "minutes": 2, "text": text, "coords": [xy],
+                      "place": f"{first}역" + (f" {desc}" if desc else "")})
     for i, leg in enumerate(legs):
         st = leg["stations"]
         n = len(st) - 1
@@ -313,7 +315,8 @@ def _station_steps(legs, mode, enter=None, leave=None):
         xy, desc = leave
         last = legs[-1]["stations"][-1]
         text = f"{last}역에서 {desc}를 타고 밖으로 나가세요" if desc else NO_LIFT
-        steps.append({"kind": "lift", "meters": 0, "minutes": 2, "text": text, "coords": [xy]})
+        steps.append({"kind": "lift", "meters": 0, "minutes": 2, "text": text, "coords": [xy],
+                      "place": f"{last}역" + (f" {desc}" if desc else "")})
     return steps
 
 

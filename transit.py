@@ -153,7 +153,9 @@ def _option(path, origin, dest, mode):
                     text = f"{desc}를 타고 승강장으로 내려가세요"
                 else:
                     text = NO_LIFT
-                steps.append({"kind": "lift", "meters": 0, "minutes": 2, "text": text, "coords": [cur[::-1]]})
+                place = f"{sp['startName']}역" + (f" {desc}" if desc and "엘리베이터" in desc else "")
+                steps.append({"kind": "lift", "meters": 0, "minutes": 2, "text": text, "coords": [cur[::-1]],
+                              "place": place})
                 ride_min += 2
             nxt_name = sp["passStopList"]["stations"][1]["stationName"] if len(stops) > 1 else sp["endName"]
             door = f" (빠른 하차 {sp['door']})" if sp.get("door") not in (None, "", "null") else ""
@@ -171,8 +173,9 @@ def _option(path, origin, dest, mode):
                 if lift:
                     text = (f"{sp['endName']}역에서 {desc}를 타고 밖으로 나가세요" if desc and "엘리베이터" in desc
                             else NO_LIFT)
+                    place = f"{sp['endName']}역" + (f" {desc}" if desc and "엘리베이터" in desc else "")
                     steps.append({"kind": "lift", "meters": 0, "minutes": 2, "text": text,
-                                  "coords": [out_xy[::-1]]})
+                                  "coords": [out_xy[::-1]], "place": place})
                     ride_min += 2
                 elif desc:
                     steps.append({"kind": "info", "meters": 0, "minutes": 0,
@@ -186,7 +189,7 @@ def _option(path, origin, dest, mode):
             low = " 교통약자는 저상버스(♿)를 기다렸다 타면 계단 없이 탈 수 있어요." if lift else ""
             steps.append({"kind": "bus_board", "meters": 0, "minutes": sp.get("intervalTime", 8) // 2,
                           "text": f"{sp['startName']} 정류장에서 {name}번 버스를 타세요.{low}",
-                          "ars": sp.get("startArsID", "").replace("-", ""),
+                          "ars": sp.get("startArsID", "").replace("-", ""), "stop": sp["startName"],
                           "buses": [l["busNo"] for l in sp["lane"]],
                           "coords": [(sp["startX"], sp["startY"])]})
             steps.append({"kind": "bus_ride", "meters": 0, "minutes": sp["sectionTime"],

@@ -28,6 +28,25 @@ def kakao_search(query, size=5):
     return sorted(out, key=lambda p: not p["address"].startswith("서울"))
 
 
+@lru_cache(maxsize=512)
+def kakao_near(query, lat, lon, size=6):
+    """내 위치 가까운 곳부터 찾는 카카오 장소 검색 (세종처럼 서울 밖에서도). 반환 형식은 kakao_search와 같고 dist(m) 추가."""
+    key = realtime.secret("KAKAO_REST_KEY")
+    if not key or not query.strip():
+        return []
+    try:
+        res = requests.get(KAKAO_URL, headers={"Authorization": f"KakaoAK {key}"}, timeout=8,
+                           params={"query": query, "x": lon, "y": lat, "radius": 20000,
+                                   "sort": "accuracy", "size": size})
+        docs = res.json().get("documents", [])
+    except Exception:
+        return []
+    return [{"name": d["place_name"], "lat": float(d["y"]), "lon": float(d["x"]),
+             "address": d.get("road_address_name") or d.get("address_name", ""),
+             "category": d.get("category_group_name", ""), "dist": int(d.get("distance") or 0)}
+            for d in docs]
+
+
 @lru_cache(maxsize=256)
 def address_of(lat, lon):
     """좌표 → '서울 종로구 대학로 101' 같은 주소 (못 찾으면 '')."""

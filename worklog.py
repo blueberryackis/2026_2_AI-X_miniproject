@@ -144,27 +144,57 @@ def notion(method, path, token, **kw):
     return res.json()
 
 
-def main():
-    day = dt.date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else dt.date.today()
-    token, page = env("NOTION_TOKEN"), env("NOTION_PAGE_ID").replace("-", "")
-    if not token or not page:
-        sys.exit(".env에 NOTION_TOKEN 과 NOTION_PAGE_ID 를 넣어 주세요.")
+LOG_PAGE = "📒 미니프로젝트 작업 기록"
+INTRO = "PaceGuide 미니프로젝트의 날짜별 작업 기록이에요. 최신 날짜가 위에 와요. (worklog.py가 작성)"
 
-    # 같은 날짜 기록이 이미 있으면 지우고 다시 쓴다
-    title, cursor = title_of(day), None
+
+def children(block_id, token):
+    """블록의 자식 전부 (100개씩 나눠 받는다)."""
+    out, cursor = [], None
     while True:
         q = {"page_size": 100, **({"start_cursor": cursor} if cursor else {})}
-        res = notion("GET", f"/blocks/{page}/children", token, params=q)
-        for b in res["results"]:
-            if b["type"] == "heading_2" and "".join(
-                    t["plain_text"] for t in b["heading_2"]["rich_text"]) == title:
-                notion("DELETE", f"/blocks/{b['id']}", token)
+        res = notion("GET", f"/blocks/{block_id}/children", token, params=q)
+        out += res["results"]
         if not res.get("has_more"):
-            break
+            return out
         cursor = res["next_cursor"]
 
-    notion("PATCH", f"/blocks/{page}/children", token, json={"children": [build(day)]})
-    print(f"노션에 '{title}' 를 기록했어요: https://www.notion.so/{page}")
+
+def plain(b):
+    return "".join(t["plain_text"] for t in b[b["type"]].get("rich_text", []))
+
+
+def log_page(parent, token):
+    """부모 페이지(플래너) 안의 '📒 미니프로젝트 작업 기록' 하위 페이지 id. 없으면 만든다."""
+    for b in children(parent, token):
+        if b["type"] == "child_page" and b["child_page"]["title"] == LOG_PAGE:
+            return b["id"]
+    page = notion("POST", "/pages", token, json={
+        "parent": {"page_id": parent}, "icon": {"type": "emoji", "emoji": "📒"},
+        "properties": {"title": {"title": [text(LOG_PAGE)]}},
+        "children": [block("callout", text(INTRO), icon={"type": "emoji", "emoji": "🚇"})]})
+    return page["id"]
+
+
+def main():
+    day = dt.date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else dt.date.today()
+    token, parent = env("NOTION_TOKEN"), env("NOTION_PAGE_ID").replace("-", "")
+    if not token or not parent:
+        sys.exit(".env에 NOTION_TOKEN 과 NOTION_PAGE_ID 를 넣어 주세요.")
+    page = log_page(parent, token)
+
+    # 같은 날짜 기록이 이미 있으면 지우고 다시 쓴다
+    title = title_of(day)
+    blocks = children(page, token)
+    for b in blocks:
+        if b["type"] == "heading_2" and plain(b) == title:
+            notion("DELETE", f"/blocks/{b['id']}", token)
+
+    # 최신 날짜가 위에 오도록 맨 위 안내 문구 바로 다음에 넣는다
+    intro = next((b["id"] for b in blocks if b["type"] == "callout" and plain(b) == INTRO), None)
+    body = {"children": [build(day)], **({"after": intro} if intro else {})}
+    notion("PATCH", f"/blocks/{page}/children", token, json=body)
+    print(f"노션 '{LOG_PAGE}'에 '{title}' 를 기록했어요: https://www.notion.so/{page.replace('-', '')}")
 
 
 if __name__ == "__main__":

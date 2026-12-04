@@ -1,8 +1,9 @@
 [theme]
-primaryColor = "#4B1F8C"
-backgroundColor = "#E6DFF6"
+# 스마트로드 색: 흰 바탕 + 초록 포인트 + 검정 글씨
+primaryColor = "#1FB35A"
+backgroundColor = "#F4F5F7"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#2B1A4A"
+textColor = "#14171C"
 font = "sans serif"
 
 [server]
