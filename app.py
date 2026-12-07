@@ -15,6 +15,7 @@ import base64
 import datetime as dt
 import difflib
 import html
+import importlib
 import json
 import re
 import secrets
@@ -27,6 +28,13 @@ import streamlit.components.v1 as components
 import places
 import stops
 from callmap import callmap
+
+# 앱을 켜 둔 채로 places.py·stops.py를 고쳐도 바로 반영되게 (Streamlit은 app.py만 다시 읽는다)
+for _mod in (places, stops):
+    _mtime = Path(_mod.__file__).stat().st_mtime
+    if getattr(_mod, "_loaded_mtime", None) != _mtime:
+        importlib.reload(_mod)
+    _mod._loaded_mtime = _mtime
 
 try:  # 브라우저 GPS 위치 · 음성 인식 (pip install streamlit-js-eval)
     from streamlit_js_eval import get_geolocation, streamlit_js_eval
@@ -198,6 +206,10 @@ p, .card, .hero p { word-break: keep-all; }
 [class*="st-key-menu_"] button:hover { box-shadow: 0 0 0 2px %INK% inset; }
 .st-key-menu_best button { background: %PRIMARY%; color: #fff; }
 .st-key-menu_best button:hover { color: #fff; box-shadow: 0 0 0 2px %DEEP% inset; }
+/* '추천' 표시: 작은 빨간 배지 */
+.st-key-menu_best button p span { display: inline-block; vertical-align: middle; margin-left: 8px; padding: 2px 9px;
+  font-size: .72rem !important; font-weight: 800; line-height: 1.5; color: #E5383B !important;
+  background: #fff; border-radius: 999px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .menu-desc { color: %MUTED%; font-size: .85rem; margin: -6px 6px 12px; }
 
 /* 저상버스 예약 버튼: 정류장 10m 안이면 초록 불이 들어온다 */
@@ -207,7 +219,7 @@ p, .card, .hero p { word-break: keep-all; }
 .st-key-bus_dark button { min-height: 4.6rem; }
 @keyframes glow { from { box-shadow: 0 0 4px 2px rgba(31,165,149,.35) } to { box-shadow: 0 0 22px 8px rgba(31,165,149,.75) } }
 
-/* 🎤 말로 하기 */
+/* 🎙️ 음성으로 진행 */
 [class*="st-key-mic_"] button { background: %PRIMARY%; border: 0; color: #fff; min-height: 3.4rem; }
 [class*="st-key-mic_"] button:hover { background: %DEEP%; color: #fff; }
 [class*="st-key-mic_"] button p { font-size: 1.1rem; font-weight: 800; }
@@ -225,7 +237,7 @@ DEFAULTS = {"page": "login", "nickname": "", "verified": False, "who": "장애�
             "voice": True, "say": None, "say_id": 0, "sid": secrets.token_hex(4),
             "where": WHERE_SEJONG, "gps": None, "bus_demo": False, "bus_lit": False, "bus_booking": None,
             "service": "robot", "dest": None, "results": [], "query": "",
-            "stroller": False, "listening": False, "listen_n": 0, "last_heard": "", "bus_now": None,
+            "stroller": False, "handsfree": False, "kick": False, "listen_n": 0, "last_heard": "", "bus_now": None,
             "start": None, "edit": None, "cmd": None, "trip_phase": "setup", "map_ev": None}
 for k, v in DEFAULTS.items():
     st.session_state.setdefault(k, v)
@@ -299,7 +311,7 @@ function speak(text) {
   // 화면(부모 창)의 음성합성을 쓴다 → 앞에서 버튼을 누른 적이 있으면 소리가 자동으로 나온다
   let synth = window.speechSynthesis, Utter = window.SpeechSynthesisUtterance;
   try { if (window.parent.speechSynthesis) { synth = window.parent.speechSynthesis; Utter = window.parent.SpeechSynthesisUtterance; } } catch (e) {}
-  const u = new Utter(text.replace(/\p{Extended_Pictographic}/gu, ""));   // 이모지는 읽지 않는다
+  const u = new Utter(text.replace(/\\p{Extended_Pictographic}/gu, ""));   // 이모지는 읽지 않는다
   u.lang = "ko-KR"; u.rate = 0.95; u.pitch = 1.15;
   char.className = "talk";
   let iv = null;
@@ -327,12 +339,20 @@ def smart_panel():
 
 
 # ------------------------------------------------------------------ 위치
+def picker(label, options, key, value, **kw):
+    """segmented_control. 말로 바꾼 값(value)은 화면에 반영하고, 손으로 누른 값은 덮어쓰지 않는다."""
+    mark = f"_{key}_shown"
+    if key not in st.session_state or st.session_state.get(mark) != value:
+        st.session_state[key] = value
+    got = st.segmented_control(label, options, key=key, **kw) or value
+    st.session_state[mark] = got
+    return got
+
+
 def where_box():
     """시연 위치(세종 5-1생활권) 또는 내 실제 GPS 위치를 고른다."""
-    key = f"where_{S.page}"
-    st.session_state[key] = S.where   # 말로 바꾼 값도 화면에 보이게
-    S.where = st.segmented_control("위치", [WHERE_SEJONG, WHERE_GPS], label_visibility="collapsed",
-                                   key=key) or S.where
+    S.where = picker("위치", [WHERE_SEJONG, WHERE_GPS], f"where_{S.page}", S.where,
+                     label_visibility="collapsed")
     if S.where == WHERE_GPS and get_geolocation is None:
         st.warning("GPS를 쓰려면 `pip install streamlit-js-eval` 후 다시 실행해 주세요.")
 
@@ -355,28 +375,39 @@ def here():
 
 
 # ------------------------------------------------------------------ 음성 입력 (말로 누르기)
-# 🎤 버튼을 누르면 브라우저 음성 인식(크롬·사파리)이 한 문장을 듣고, 들은 문장을 파이썬으로 돌려준다.
-# 글로 쓰고 싶으면 화면 아래 입력창에 적어도 똑같이 처리된다.
-LISTEN_JS = """new Promise(resolve => {
-  try { window.parent.speechSynthesis.cancel(); } catch (e) {}
+# 계속 듣기: 버튼 없이 스마트 안내가 끝나면 알아서 듣고, 말이 없으면 다시 듣는다 (스마트워치처럼 손 안 쓰고)
+HANDSFREE_JS = """new Promise(resolve => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { resolve("__ERR__unsupported"); return; }
-  const r = new SR(); r.lang = "ko-KR"; r.interimResults = false; r.maxAlternatives = 1;
-  let done = false;
-  r.onresult = e => { done = true; resolve(e.results[0][0].transcript); };
-  r.onerror = e => { done = true; resolve("__ERR__" + e.error); };
-  r.onend = () => { if (!done) resolve("__ERR__no-speech"); };
-  r.start();
+  const P = window.parent, sleep = ms => new Promise(r => setTimeout(r, ms));
+  const speaking = () => { try { return P.speechSynthesis.speaking || P.speechSynthesis.pending; } catch (e) { return false; } };
+  const quiet = async () => { await sleep(300); while (speaking()) await sleep(250); await sleep(250); };
+  let over = false;
+  const once = async () => {
+    if (over) return;
+    await quiet();                                   // 스마트가 말하는 동안은 듣지 않는다 (제 목소리를 듣지 않게)
+    const r = new SR(); r.lang = "ko-KR"; r.interimResults = false; r.maxAlternatives = 1;
+    let got = null, err = null;
+    r.onresult = e => { got = e.results[0][0].transcript; };
+    r.onerror = e => { err = e.error; };
+    r.onend = () => {
+      if (got && got.trim() && !speaking()) { over = true; resolve(got); return; }
+      if (err && !["no-speech", "aborted", "network"].includes(err)) { over = true; resolve("__ERR__" + err); return; }
+      setTimeout(once, 200);                         // 조용했으면 다시 듣기
+    };
+    try { r.start(); } catch (e) { setTimeout(once, 500); }
+  };
+  setTimeout(once, 600);                             // 새 화면의 안내가 시작될 틈
 })"""
 VOICE_ERR = {"unsupported": "이 브라우저는 말로 입력하기를 지원하지 않아요. 크롬이나 사파리에서 열어 주세요.",
              "not-allowed": "마이크 권한을 허용해 주세요. 주소창 왼쪽 자물쇠를 눌러 마이크를 허용하면 돼요.",
              "service-not-allowed": "마이크 권한을 허용해 주세요.",
-             "no-speech": "잘 듣지 못했어요. 🎤 버튼을 누르고 다시 말씀해 주세요.",
+             "no-speech": "잘 듣지 못했어요. '음성으로 진행'을 누르고 다시 말씀해 주세요.",
              "audio-capture": "마이크를 찾지 못했어요."}
 
 
 def voice_box():
-    """🎤 말로 하기 버튼 + 아래 글 입력창. 들은(적은) 문장을 한 번만 돌려준다. 없으면 None."""
+    """🎙️ 음성으로 진행 버튼 + 아래 글 입력창. 들은(적은) 문장을 한 번만 돌려준다. 없으면 None."""
     heard = None
     with st.container(key="voicebox"):   # 화면 위치가 바뀌지 않게 상자 하나로 (지도가 다시 만들어지지 않도록)
         heard = _mic()
@@ -388,26 +419,42 @@ def voice_box():
 
 
 def _mic():
-    heard = None
-    if S.listening:
-        st.markdown('<div class="listening"><span class="pulse"></span>듣고 있어요… 말씀해 주세요</div>',
-                    unsafe_allow_html=True)
-        if streamlit_js_eval is not None:
-            text = streamlit_js_eval(js_expressions=LISTEN_JS, key=f"listen_{S.listen_n}")
-            if text is not None:
-                S.listening = False
-                if text.startswith("__ERR__"):
-                    say(VOICE_ERR.get(text[7:], "잘 듣지 못했어요. 다시 말씀해 주세요."))
-                    st.rerun()
-                heard = text
-        else:
-            S.listening = False
-            st.warning("말로 입력하려면 `pip install streamlit-js-eval` 후 다시 실행해 주세요.")
-    elif button("🎤  말로 하기", key=f"mic_{S.page}"):
-        S.listening = True
+    if streamlit_js_eval is None:
+        st.caption("말로 진행하려면 `pip install streamlit-js-eval` 후 다시 실행해 주세요.")
+        return None
+    if S.handsfree:
+        return _handsfree()
+    if button("🎙️  음성으로 진행", key=f"mic_{S.page}", help="버튼 없이 말만으로 다음 화면까지 진행해요"):
+        S.handsfree = True
         S.listen_n += 1
         st.rerun()
-    return heard
+    return None
+
+
+def _handsfree():
+    """음성으로 진행(계속 듣기): 들은 말을 돌려주고, 다음 실행에서 새로 듣기 시작한다."""
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        st.markdown('<div class="listening"><span class="pulse"></span>계속 듣는 중 · 그냥 말씀하세요</div>',
+                    unsafe_allow_html=True)
+    with c2:
+        if button("⏸ 멈추기", key=f"hf_off_{S.page}"):
+            S.handsfree = False
+            st.rerun()
+    text = streamlit_js_eval(js_expressions=HANDSFREE_JS, key=f"hf_{S.listen_n}")
+    if text is None:
+        return None
+    S.listen_n += 1          # 다음 말은 새 듣기로
+    S.kick = True            # 화면을 다 그린 뒤 한 번 더 실행해서 바로 다시 듣는다
+    if text.startswith("__ERR__"):
+        S.handsfree = False
+        say(VOICE_ERR.get(text[7:], "잘 듣지 못했어요. 다시 말씀해 주세요."))
+        st.rerun()
+    if re.search(r"(그만|멈춰|중지)\s*(들어|듣기)?", text) and len(norm(text)) <= 8:
+        S.handsfree = False
+        say("계속 듣기를 멈췄어요. 다시 켜려면 '음성으로 진행' 버튼을 눌러 주세요.")
+        st.rerun()
+    return text
 
 
 def josa(word, pair):
@@ -451,7 +498,7 @@ NO_RE = re.compile(r"안\s*(써|쓰|타|사용)|아니|없어|안\s*해")
 def login_next():
     """로그인에서 아직 안 한 것을 스마트가 안내한다."""
     if not S.nickname:
-        return "이름을 말씀해 주세요. 🎤 버튼을 누르고 '김민지'처럼 말하면 돼요."
+        return "이름을 말씀해 주세요. '음성으로 진행'을 누르고 '김민지'처럼 말하면 돼요."
     if not S.verified:
         return f"{S.nickname}님, 반가워요. '인증하기'라고 말씀해 주세요."
     return "준비됐어요. '시작'이라고 말씀해 주세요."
@@ -509,8 +556,7 @@ def page_login():
 
     S.nickname = st.text_input("이름", S.nickname, placeholder="이름을 말하거나 입력해 주세요").strip()
 
-    st.session_state["who_pick"] = S.who
-    S.who = st.segmented_control("교통약자 인증", WHO, key="who_pick") or S.who
+    S.who = picker("교통약자 인증", WHO, "who_pick", S.who)
     if S.verified:
         st.markdown(f'<div class="card green" style="padding:12px 16px"><b>✓ 교통약자 인증 완료</b>'
                     f'<div class="sub">{html.escape(S.who)}</div></div>', unsafe_allow_html=True)
@@ -584,7 +630,7 @@ def page_home():
         st.rerun()
 
     best = best_service()
-    tag = lambda k: "   ·  추천" if k == best else ""  # noqa: E731
+    tag = lambda k: "  :red[추천]" if k == best else ""  # noqa: E731
     if button(f"🚌   저상버스 예약{tag('bus')}", key="menu_best" if best == "bus" else "menu_bus"):
         open_menu("bus")
     st.markdown('<div class="menu-desc">정류장 10m 앞에서 예약하면 기사님께 바로 알려요</div>',
@@ -890,3 +936,6 @@ def handle_map_event(ev):
 if S.page != "login" and not S.verified:
     S.page = "login"
 {"login": page_login, "home": page_home, "bus": page_bus, "call": page_call}[S.page]()
+if S.kick:   # 계속 듣기: 들은 말을 처리했으면 바로 다음 듣기를 시작
+    S.kick = False
+    st.rerun()
