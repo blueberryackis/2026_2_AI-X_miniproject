@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<!-- 로봇·전동휠체어 호출 지도 (Streamlit 양방향 컴포넌트)
+     파이썬 → 지도: cfg (출발지, 도착지, 출발지 수정 중인지, 명령 {n, action})
+     지도 → 파이썬: {n, kind: "pick" | "phase" | "done" | "cancel", ...}
+     파이썬이 다시 그려도 이 화면은 새로 만들어지지 않아서, 로봇이 움직이는 중에도 끊기지 않는다. -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css"/>
+<style>
+  :root { --green: #1FA595; --deep: #0B7A70; --ink: #14171C; --muted: #8A919B; --line: #ECEEF1; --bg: #F4F5F7; }
+  body { margin: 0; font-family: 'Pretendard', -apple-system, sans-serif; color: var(--ink); background: transparent; }
+  .phone { position: relative; border-radius: 22px; overflow: hidden; background: #fff; box-shadow: 0 4px 18px rgba(20,23,28,.08); margin: 2px; }
+  #map { height: 420px; }
+  .leaflet-tile-pane { filter: grayscale(.85) brightness(1.04); }
+  .top { position: absolute; z-index: 1000; left: 12px; right: 12px; top: 12px; background: #fff; border-radius: 16px;
+         box-shadow: 0 4px 16px rgba(0,0,0,.12); padding: 6px 12px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 15px; }
+  .row + .row { border-top: 1px solid var(--line); }
+  .row.editing { background: #E3F5F2; margin: 0 -12px; padding: 8px 12px; border-radius: 12px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .row b { flex: 1; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row b.empty { color: #aab; font-weight: 500; }
+  .sheet { padding: 16px 16px 0; }
+  .grab { width: 40px; height: 4px; border-radius: 4px; background: #dfe2e6; margin: -6px auto 12px; }
+  #title { font-size: 19px; font-weight: 800; letter-spacing: -0.4px; line-height: 1.35; word-break: keep-all; }
+  #sub { font-size: 14px; color: var(--muted); margin-top: 4px; min-height: 18px; word-break: keep-all; }
+  .stats { display: flex; gap: 8px; margin-top: 12px; }
+  .stat { flex: 1; background: var(--bg); border-radius: 14px; padding: 10px 12px; }
+  .stat.on { background: var(--green); color: #fff; }
+  .stat small { display: block; font-size: 12px; opacity: .8; font-weight: 600; }
+  .stat b { font-size: 24px; font-weight: 800; } .stat span { font-size: 13px; font-weight: 700; }
+  .bar { height: 6px; background: var(--bg); border-radius: 9px; margin: 14px 0 0; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--green); border-radius: 9px; transition: width .3s; }
+  .hint { font-size: 12px; color: var(--muted); margin: 10px 0 0; min-height: 15px; }
+  .cta { display: block; width: 100%; border: 0; margin-top: 14px; padding: 18px; font-size: 17px; font-weight: 800;
+         font-family: inherit; background: var(--ink); color: #fff; cursor: pointer; }
+  .cta:disabled { background: #d5d8dd; cursor: default; }
+  .cta.green { background: var(--green); } .cta.light { background: var(--bg); color: var(--ink); }
+  .veh { font-size: 22px; line-height: 38px; width: 38px; height: 38px; text-align: center; background: var(--ink);
+         border-radius: 50%; border: 3px solid var(--green); box-shadow: 0 3px 10px rgba(0,0,0,.3); }
+  .lbl { font-size: 11px; font-weight: 800; color: #fff; padding: 3px 7px; border-radius: 7px; white-space: nowrap;
+         background: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.25); position: absolute; transform: translate(-50%, -46px); }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div id="map"></div>
+  <div class="top">
+    <div class="row" id="fromRow"><span class="dot" style="background:var(--ink)"></span><b id="from"></b></div>
+    <div class="row" id="toRow"><span class="dot" style="background:var(--green)"></span><b id="to"></b></div>
+  </div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div id="title"></div><div id="sub"></div>
+    <div class="stats" id="stats"></div>
+    <div class="bar" id="barWrap" style="display:none"><i id="prog"></i></div>
+    <div class="hint" id="hint"></div>
+  </div>
+  <button class="cta" id="cta"></button>
+</div>
+<script>
+// ---------------------------------------------------------------- Streamlit 과 주고받기
+function post(type, data) { window.parent.postMessage(Object.assign({isStreamlitMessage: true, type}, data), "*"); }
+let evN = Date.now();
+function send(kind, extra) { post("streamlit:setComponentValue", {value: Object.assign({n: ++evN, kind}, extra || {}), dataType: "json"}); }
+window.addEventListener("message", e => { if (e.data && e.data.type === "streamlit:render") onRender(e.data.args.cfg); });
+post("streamlit:componentReady", {apiVersion: 1});
+// 화면 높이를 내용에 맞춘다 (제목이 두 줄이 되거나 버튼이 바뀔 때마다)
+const fit = () => post("streamlit:setFrameHeight", {height: document.querySelector(".phone").offsetHeight + 6});
+new ResizeObserver(fit).observe(document.body);
+
+const $ = id => document.getElementById(id);
+function meters(a, b) {
+  const r = 6371000, p = Math.PI / 180, dp = (b[0] - a[0]) * p, dl = (b[1] - a[1]) * p;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(a[0] * p) * Math.cos(b[0] * p) * Math.sin(dl / 2) ** 2;
+  return 2 * r * Math.asin(Math.sqrt(h));
+}
+let CFG = null;
+function speak(text) {
+  if (!CFG.voice) return;
+  let synth = window.speechSynthesis, Utter = window.SpeechSynthesisUtterance;
+  try { if (window.parent.speechSynthesis) { synth = window.parent.speechSynthesis; Utter = window.parent.SpeechSynthesisUtterance; } } catch (e) {}
+  const u = new Utter(text); u.lang = "ko-KR"; u.rate = 0.95; u.pitch = 1.1;
+  synth.cancel(); synth.speak(u);
+}
+function cta(text, cls, onclick, disabled) {
+  const b = $("cta"); b.textContent = text; b.className = "cta " + (cls || ""); b.disabled = !!disabled; b.onclick = onclick;
+}
+function stats(items) {
+  $("stats").innerHTML = items.map(([n, v, u, on]) => `<div class="stat${on ? " on" : ""}"><small>${n}</small><b>${v}</b><span>${u}</span></div>`).join("");
+}
+const SPEED = 1.1, DEMO_FAST = 12;            // 실제 속도 m/초 (약 4km/h), 시연은 12배 빠르게
+const mins = m => Math.max(1, Math.round(m / SPEED / 60));
+
+// ---------------------------------------------------------------- 지도
+let map, startMk, destMk = null, preview = null, veh = null, line = null, timer = null, home = null;
+let start, startName, dest = null, destName = "", editing = false, phase = "setup", lastCmd = null;
+const pinSvg = c => `<svg width="30" height="40" viewBox="0 0 30 40"><path d="M15 39C15 39 2 23 2 14a13 13 0 0 1 26 0c0 9-13 25-13 25z" fill="${c}"/><circle cx="15" cy="14" r="5" fill="#fff"/></svg>`;
+const pin = (text, color) => L.divIcon({className: "", iconSize: [30, 40], iconAnchor: [15, 39],
+  html: `<div style="position:relative">${pinSvg(color)}${text ? `<span class="lbl" style="left:15px;top:0">${text}</span>` : ""}</div>`});
+
+function init(c) {
+  map = L.map("map", {zoomControl: false}).setView([c.start.lat, c.start.lon], 16);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: "© OpenStreetMap"}).addTo(map);
+  startMk = L.marker([c.start.lat, c.start.lon], {icon: pin("출발", "#14171C")}).addTo(map);
+  map.on("click", e => {   // 지도를 누르면 도착지 (출발지 수정 중이면 출발지)
+    if (phase !== "setup") return;
+    send("pick", {which: editing ? "start" : "dest", lat: e.latlng.lat, lon: e.latlng.lng});
+  });
+}
+
+function onRender(c) {
+  const first = CFG === null;
+  CFG = c;
+  if (first) { init(c); lastCmd = c.cmd ? c.cmd.n : null; }   // 다시 열렸을 때 예전 명령은 되풀이하지 않는다
+  if (phase === "setup") {
+    start = [c.start.lat, c.start.lon]; startName = c.start.name;
+    dest = c.dest ? [c.dest.lat, c.dest.lon] : null; destName = c.dest ? c.dest.name : "";
+    editing = c.edit === "start";
+    paintSetup();
+  }
+  if (c.cmd && c.cmd.n !== lastCmd) { lastCmd = c.cmd.n; run(c.cmd.action); }
+}
+function run(action) {   // 음성 명령 (파이썬이 보냄)
+  if (action === "call" && phase === "setup" && dest) callVehicle();
+  else if (action === "ride" && phase === "board") ride();
+  else if (action === "arrive" && phase === "ride") { clearInterval(timer); veh.setLatLng(dest); arrived(); }
+  else if (action === "cancel" && phase === "coming") { clearInterval(timer); setPhase("cancelled"); send("cancel"); }
+}
+function setPhase(p) { phase = p; send("phase", {phase: p}); }
+
+function paintSetup() {
+  $("from").textContent = editing ? "출발지를 말하거나 지도에서 눌러 주세요" : startName;
+  $("from").className = editing ? "empty" : "";
+  $("fromRow").className = "row" + (editing ? " editing" : "");
+  $("to").textContent = dest ? destName : "어디로 갈까요?";
+  $("to").className = dest ? "" : "empty";
+  startMk.setLatLng(start);
+  if (preview) { map.removeLayer(preview); preview = null; }
+  if (dest) {
+    if (!destMk) destMk = L.marker(dest, {icon: pin("도착", "#1FA595")}).addTo(map); else destMk.setLatLng(dest);
+    preview = L.polyline([start, dest], {color: "#1FA595", weight: 7, opacity: .9, lineCap: "round"}).addTo(map);
+    map.fitBounds([start, dest], {paddingTopLeft: [40, 140], paddingBottomRight: [40, 30], maxZoom: 17});
+    const d = meters(start, dest);
+    $("title").textContent = `${CFG.vehicle} 타고 이동`;
+    $("sub").textContent = `${CFG.name} · 계단·턱 없는 길로 자율주행`;
+    stats([["예상 시간", mins(d), "분", true], ["거리", d >= 1000 ? (d / 1000).toFixed(1) : Math.round(d), d >= 1000 ? "km" : "m"]]);
+  } else {
+    if (destMk) { map.removeLayer(destMk); destMk = null; }
+    map.setView(start, 16);
+    $("title").textContent = editing ? "출발지를 정해 주세요" : "도착지를 정해 주세요";
+    $("sub").textContent = "말로 하거나, 검색하거나, 지도를 눌러 주세요.";
+    stats([]);
+  }
+  $("hint").textContent = editing ? "지도를 누르면 그곳이 출발지가 돼요." : dest ? "지도를 누르면 도착지를 바꿀 수 있어요." : "";
+  cta(`${CFG.icon}  ${CFG.vehicle} 부르기`, "", callVehicle, !dest || editing);
+}
+
+// ---------------------------------------------------------------- 호출 → 로봇이 오고 → 태우고 → 도착 (가상)
+function moveAlong(from, to, onTick, onDone) {
+  const total = meters(from, to), dur = Math.max(4000, Math.min(25000, total / SPEED / DEMO_FAST * 1000));
+  const t0 = Date.now();
+  clearInterval(timer);
+  timer = setInterval(() => {
+    const k = Math.min(1, (Date.now() - t0) / dur);
+    const p = [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k];
+    veh.setLatLng(p); onTick && onTick(p, k, total * (1 - k));
+    if (k >= 1) { clearInterval(timer); onDone && onDone(); }
+  }, 200);
+}
+function callVehicle() {
+  setPhase("coming");
+  // 가장 가까운 로봇 대기소 (가상): 출발지에서 300~500m 떨어진 곳
+  const ang = Math.random() * 2 * Math.PI, d = 300 + Math.random() * 200;
+  home = [start[0] + d * Math.cos(ang) / 111320, start[1] + d * Math.sin(ang) / (111320 * Math.cos(start[0] * Math.PI / 180))];
+  L.marker(home, {icon: pin("대기소", "#8A919B")}).addTo(map);
+  veh = L.marker(home, {icon: L.divIcon({className: "", html: `<div class="veh">${CFG.icon}</div>`, iconSize: [38, 38], iconAnchor: [19, 19]}),
+                        zIndexOffset: 1000}).addTo(map);
+  line = L.polyline([home, start], {color: "#14171C", weight: 4, dashArray: "2 9", lineCap: "round"}).addTo(map);
+  map.fitBounds([home, start, dest], {paddingTopLeft: [40, 140], paddingBottomRight: [40, 30]});
+  const msg = `지금, ${CFG.vi} 출발했습니다. 잠시 기다려주세요.`;
+  speak(msg);
+  $("title").textContent = msg; $("sub").textContent = "";
+  $("barWrap").style.display = "";
+  $("hint").textContent = "시연이라 실제보다 빠르게 움직여요.";
+  cta("호출 취소", "light", () => run("cancel"));
+  moveAlong(home, start, (p, k, left) => {
+    stats([[`${CFG.vehicle} 도착까지`, mins(left), "분", true], ["남은 거리", Math.round(left), "m"]]);
+    $("prog").style.width = (k * 100) + "%";
+  }, pickedUp);
+}
+function pickedUp() {
+  setPhase("board");
+  speak(CFG.board + " 준비되면 출발이라고 말씀해 주세요.");
+  $("title").textContent = CFG.board; $("sub").textContent = "준비되면 '출발'이라고 말하거나 아래 버튼을 눌러 주세요.";
+  stats([]); $("prog").style.width = "0%"; $("hint").textContent = "";
+  cta("출발하기", "green", ride);
+}
+function ride() {
+  setPhase("ride");
+  map.removeLayer(line); if (preview) map.removeLayer(preview);
+  line = L.polyline([start, dest], {color: "#1FA595", weight: 8, opacity: .95, lineCap: "round"}).addTo(map);
+  startMk.setOpacity(.4);
+  speak(`${destName}까지 출발합니다.`);
+  $("title").textContent = `${destName}까지 가는 중`; $("sub").textContent = "";
+  $("hint").textContent = "도착지에 가까워지면 저절로 끝나요. 시연할 때는 아래 버튼이나 '도착'이라고 말해도 돼요.";
+  cta("도착 (시연)", "", () => run("arrive"));
+  moveAlong(start, dest, (p, k, left) => {
+    stats([["도착까지", mins(left), "분", true], ["남은 거리", Math.round(left), "m"]]);
+    $("prog").style.width = (k * 100) + "%";
+    map.panTo(p, {animate: false});
+  }, arrived);
+}
+// 실제 GPS로 도착지 15m 안에 들어와도 도착으로 본다
+if (navigator.geolocation) {
+  navigator.geolocation.watchPosition(p => {
+    if (CFG && CFG.gps && phase === "ride" && p.coords.accuracy < 50 && meters([p.coords.latitude, p.coords.longitude], dest) <= 15) run("arrive");
+  }, () => {}, {enableHighAccuracy: true, maximumAge: 3000});
+}
+function arrived() {
+  if (phase === "done") return;
+  setPhase("done");
+  const msg = "도착했습니다. 이용해주셔서 감사합니다.";
+  speak(msg);
+  $("title").textContent = "🎉 " + msg;
+  $("sub").textContent = `${CFG.vn} 대기소로 돌아가요. 잠시 뒤 첫 화면으로 돌아갑니다.`;
+  stats([]); $("prog").style.width = "100%"; $("hint").textContent = "";
+  cta("첫 화면으로", "green", () => send("done"));
+  map.removeLayer(line);
+  setTimeout(() => moveAlong(dest, home, null, null), 1500);   // 알아서 자리로 돌아간다
+  setTimeout(() => send("done"), 6500);
+}
+</script>
+</body>
+</html>

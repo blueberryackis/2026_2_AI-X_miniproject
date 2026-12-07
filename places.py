@@ -1,4 +1,5 @@
 """장소 이름 → 좌표. 종로·중구의 역·정류장·명소는 앱 데이터에서, 나머지는 카카오 장소 검색으로 찾는다."""
+import re
 from functools import lru_cache
 
 import requests
@@ -45,6 +46,34 @@ def kakao_near(query, lat, lon, size=6):
              "address": d.get("road_address_name") or d.get("address_name", ""),
              "category": d.get("category_group_name", ""), "dist": int(d.get("distance") or 0)}
             for d in docs]
+
+
+@lru_cache(maxsize=256)
+def kakao_address(query):
+    """주소 검색 ('세종 합강동 57', '세종 한누리대로 2130'). 반환: [{name, lat, lon, address}]"""
+    key = realtime.secret("KAKAO_REST_KEY")
+    if not key or not query.strip():
+        return []
+    try:
+        res = requests.get("https://dapi.kakao.com/v2/local/search/address.json",
+                           headers={"Authorization": f"KakaoAK {key}"}, params={"query": query, "size": 3},
+                           timeout=8).json()
+    except Exception:
+        return []
+    return [{"name": d["address_name"], "lat": float(d["y"]), "lon": float(d["x"]),
+             "address": d["address_name"], "category": "주소", "dist": 0} for d in res.get("documents", [])]
+
+
+def find_place(query, lat, lon):
+    """말한 장소 하나 찾기: 내 주변 장소 이름 → 주소 순서로. 못 찾으면 None."""
+    # '합강동 57', '한누리대로 2130'처럼 번지가 붙은 말은 주소로 먼저 찾는다
+    looks_address = re.search(r"(동|로|길|리|가)\s*\d+(-\d+)?\s*$", query.strip())
+    searches = (lambda: kakao_address(query), lambda: kakao_near(query, lat, lon, size=3))
+    for search in (searches if looks_address else searches[::-1]):
+        hits = search()
+        if hits:
+            return hits[0]
+    return None
 
 
 @lru_cache(maxsize=256)
