@@ -3,8 +3,8 @@
 기획서 흐름
 1. 이름 + 교통약자 인증 (시연용 가버튼)
 2. AI '스마트'가 "안녕하세요? OO님, 무엇을 도와드릴까요?" 하고 버튼 3개를 보여 준다
-   - 저상버스 예약: GPS로 정류장 10m 안에 들어오면 예약 버튼에 불이 들어온다 → 버스 기사님께 알림
-   - 휠체어 전용 로봇: 주차로봇처럼 휠체어 밑으로 들어가 목적지까지 자율주행 (택시처럼 호출)
+   - 저상버스 예약: GPS로 정류장 10m 안에 들어오면 예약 버튼에 불이 들어온다 → 자율주행버스 안전요원님 단말기로 전달
+   - 휠체어 운반 로봇: 주차로봇처럼 휠체어 밑으로 들어가 목적지까지 자율주행 (택시처럼 호출)
    - 자율주행 전동휠체어: 휠체어가 없는 교통약자를 태우고 목적지까지 자율주행 (택시처럼 호출)
 3. 도착하면 "이용해주셔서 감사합니다" → 로봇은 자리로 돌아가고, 앱은 첫 화면으로
 로봇·전동휠체어·예약 알림은 아직 없는 서비스라 화면에서 가상으로 보여 준다.
@@ -53,7 +53,7 @@ BUS_NEAR_M = 10      # 정류장에서 이만큼(m) 안에 들어오면 예약 �
 GPS_EVERY = 5        # 위치 확인 주기 (초)
 
 SERVICES = {
-    "robot": {"icon": "🤖", "name": "휠체어 전용 로봇", "vehicle": "로봇",
+    "robot": {"icon": "🤖", "name": "휠체어 운반 로봇", "vehicle": "로봇",
               "desc": "휠체어 밑으로 들어가 휠체어째 목적지까지 자율주행해요",
               "board": "로봇이 도착했어요. 휠체어를 로봇 위로 올려 주세요. 로봇이 휠체어를 고정해요."},
     "chair": {"icon": "🦽", "name": "자율주행 전동휠체어", "vehicle": "전동휠체어",
@@ -589,7 +589,7 @@ def go_home(first=""):
 
 # ------------------------------------------------------------------ 2. 첫 화면 (버튼 3개)
 MENU_WORDS = {"bus": ["저상버스", "저상", "버스", "버스예약", "저상버스예약", "정류장"],
-              "robot": ["로봇", "로보트", "휠체어로봇", "휠체어전용로봇", "전용로봇"],
+              "robot": ["로봇", "로보트", "휠체어로봇", "휠체어운반로봇", "운반로봇", "휠체어전용로봇", "운반"],
               "chair": ["전동휠체어", "자율주행", "자율주행휠체어", "전동", "휠체어불러"],
               "settings": ["설정", "이름바꿔", "인증바꿔"]}
 
@@ -626,14 +626,14 @@ def page_home():
         kind = best_match(text, MENU_WORDS)
         if kind:
             open_menu(kind)
-        say("저상버스 예약, 휠체어 전용 로봇, 자율주행 전동휠체어 중에서 골라 주세요.")
+        say("저상버스 예약, 휠체어 운반 로봇, 자율주행 전동휠체어 중에서 골라 주세요.")
         st.rerun()
 
     best = best_service()
     tag = lambda k: "  :red[추천]" if k == best else ""  # noqa: E731
     if button(f"🚌   저상버스 예약{tag('bus')}", key="menu_best" if best == "bus" else "menu_bus"):
         open_menu("bus")
-    st.markdown('<div class="menu-desc">정류장 10m 앞에서 예약하면 기사님께 바로 알려요</div>',
+    st.markdown('<div class="menu-desc">정류장 10m 앞에서 예약하면 안전요원님께 바로 알려요</div>',
                 unsafe_allow_html=True)
     for kind in ("robot", "chair"):
         sv = SERVICES[kind]
@@ -668,7 +668,7 @@ def reserve_bus():
     S.bus_booking = {"stop": now["name"], "at": dt.datetime.now(KST).strftime("%H:%M"),
                      "route": low["route"] if low else None, "min": low["min"] if low else None}
     bus = f"{low['route']}번 저상버스를" if low else "다음 저상버스를"
-    say(f"{now['name']}에서 {bus} 예약했어요. 버스 기사님께 알렸어요. 버스가 오면 탑승을 도와드릴 거예요.")
+    say(f"{now['name']}에서 {bus} 예약했어요. 자율주행버스 안전요원님께 단말기로 전달했어요. 버스가 오면 안전요원님이 탑승을 도와드릴 거예요.")
 
 
 @st.fragment(run_every=GPS_EVERY)
@@ -751,9 +751,9 @@ def page_bus():
         st.markdown(f'<div class="card green"><div class="label">예약 완료 · {b["at"]}</div>'
                     f'<h3>✓ {bus}</h3><div class="sub">{stop}{when}</div></div>'
                     f'<div class="card"><div class="label">이렇게 진행돼요</div><ul class="steps">'
-                    f'<li>{bus}에 예약됐어요</li><li>버스 기사님께 알림이 갔어요</li>'
-                    f'<li>버스가 서면 기사님이 경사판을 내려 탑승을 도와드려요</li></ul>'
-                    f'<div class="notify"><small>🚌 버스 기사님 단말기 (예시)</small>'
+                    f'<li>{bus}에 예약됐어요</li><li>자율주행버스 안전요원님 단말기로 전달됐어요</li>'
+                    f'<li>버스가 서면 안전요원님이 경사판을 내려 탑승을 도와드려요</li></ul>'
+                    f'<div class="notify"><small>🚌 자율주행버스 안전요원 단말기 (예시)</small>'
                     f'🔔 "{stop}, 예약자가 있습니다. 탑승을 도와주세요."</div>'
                     f'<div class="demo">시연용 화면이에요. 실제로 예약되지는 않아요.</div></div>',
                     unsafe_allow_html=True)
