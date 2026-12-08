@@ -40,30 +40,34 @@ def _items(res):
     return [items] if isinstance(items, dict) else items
 
 
-@lru_cache(maxsize=256)
 def _tago(lat, lon):
-    key = realtime.secret("DATA_GO_KEY")
-    if not key:
+    """실패(시간 초과 등)는 기억하지 않고 다음에 다시 물어본다."""
+    if not realtime.secret("DATA_GO_KEY"):
         return None
     try:
-        res = requests.get(TAGO_URL, timeout=8, params={
-            "serviceKey": key, "gpsLati": lat, "gpsLong": lon, "numOfRows": 40, "_type": "json"})
-        if res.status_code != 200:  # 활용신청 전이면 403 (등록되지 않은 서비스키)
-            return None
-        spots = []
-        for i in _items(res):
-            # 같은 정류장이 도시(운수회사)별로 여러 번 나온다 → 이름이 같고 15m 안이면 하나로 합치고 번호는 다 모은다
-            la, lo = float(i["gpslati"]), float(i["gpslong"])
-            s = next((s for s in spots if s["name"] == i["nodenm"] and dist_m(la, lo, s["lat"], s["lon"]) < 15),
-                     None)
-            if s is None:
-                s = {"name": i["nodenm"], "lat": la, "lon": lo, "id": str(i.get("nodeid", "")),
-                     "nodes": [], "source": "TAGO"}
-                spots.append(s)
-            s["nodes"].append((i.get("citycode"), str(i.get("nodeid", ""))))
-        return spots
+        return _tago_ok(lat, lon)
     except Exception:
         return None
+
+
+@lru_cache(maxsize=256)
+def _tago_ok(lat, lon):
+    """성공한 답만 기억한다 (lru_cache는 예외를 기억하지 않는다)."""
+    res = requests.get(TAGO_URL, timeout=8, params={
+        "serviceKey": realtime.secret("DATA_GO_KEY"), "gpsLati": lat, "gpsLong": lon, "numOfRows": 40, "_type": "json"})
+    res.raise_for_status()   # 활용신청 전이면 403 (등록되지 않은 서비스키)
+    spots = []
+    for i in _items(res):
+        # 같은 정류장이 도시(운수회사)별로 여러 번 나온다 → 이름이 같고 15m 안이면 하나로 합치고 번호는 다 모은다
+        la, lo = float(i["gpslati"]), float(i["gpslong"])
+        s = next((s for s in spots if s["name"] == i["nodenm"] and dist_m(la, lo, s["lat"], s["lon"]) < 15),
+                 None)
+        if s is None:
+            s = {"name": i["nodenm"], "lat": la, "lon": lo, "id": str(i.get("nodeid", "")),
+                 "nodes": [], "source": "TAGO"}
+            spots.append(s)
+        s["nodes"].append((i.get("citycode"), str(i.get("nodeid", ""))))
+    return spots
 
 
 @lru_cache(maxsize=128)

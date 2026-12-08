@@ -335,7 +335,8 @@ def smart_panel():
     page = themed(SMART_HTML.replace("__SAY__", json.dumps(data, ensure_ascii=False))
                   .replace("__CHAR__", smart_img(70)).replace("__AI__", AI)
                   .replace("__VOICE__", "true" if S.voice else "false"))
-    embed(page, height=150)
+    lines = -(-len(data["text"]) // 18)          # 한 줄에 약 18자 → 말이 길면 말풍선을 키운다
+    embed(page, height=150 + max(0, lines - 3) * 23)
 
 
 # ------------------------------------------------------------------ 위치
