@@ -10,6 +10,7 @@ st.set_page_config(page_title="나만의 주치의 AI 에이전트", page_icon="
 
 import engine as E  # noqa: E402
 import ui_components as U  # noqa: E402
+import scan_page  # noqa: E402
 from data import (BUILTIN_DB, CATEGORIES, CAT_PRICE, CAT_TIMES, COMMON_ALLERGENS, COURSES, DETAIL_FIELDS, DRUG_KEY_NAMES,  # noqa: E402
                   FOOD_QUICK, ONSETS, PROVIDERS, QUICK_PROMPTS, REACTIONS, SEVERITIES, SYMPTOMS, SYNCABLE, TAG_INTRC, TAG_LABELS)
 from utils import (DrugApiError, add_med, ask_ai, auto_tags, cache_items, catalog, check_sim_expire, clear_cache,  # noqa: E402
@@ -57,9 +58,7 @@ def page_home(alerts):
     st.subheader("오늘 복용")
     if not meds:
         st.info("등록된 약이 없어요. 복약 탭에서 등록해 주세요.")
-    by_slot = {(a["mid"], a["idx"]): a for a in alerts}
-    for m in meds:
-        U.med_today_card(m, by_slot, pick_pharm)
+    U.today_table(meds, pick_pharm)
     notes = E.all_checks(meds) + [f"🟠 **{m['name']}**은(는) 졸음을 유발할 수 있어 운전·기계 조작 전 주의하세요." for m in meds if m.get("drowsy")]
     if notes:
         with st.expander(f"복용 주의 {len(notes)}건", icon=":material/warning:"):
@@ -337,36 +336,6 @@ def page_allergy(alerts):
                    "③ 처방·조제 때 한 번 더 알리기 · 호흡곤란·입술/얼굴 부종은 즉시 119. 병원 정보는 '내 정보'에서 바꿀 수 있어요.")
 
 
-def page_camera(alerts):
-    U.page_header("약품 촬영 등록", "촬영·업로드·샘플로 약 정보를 확인하고 바로 추가해요")
-    U.alert_banner(alerts)
-    names = [d["name"] for d in CAT]
-    t1, t2, t3 = st.tabs(["촬영", "업로드", "샘플"])
-    shot, upload = t1.camera_input("약 포장이나 봉투를 촬영하세요"), t2.file_uploader("사진 업로드", type=["png", "jpg", "jpeg"])
-    img = shot or upload
-    with t3:
-        sample = st.selectbox("샘플 약품", names, key="cam_sample")
-        if st.button("샘플 인식", use_container_width=True):
-            ss.scan_name, ss.scan_note, ss.scan_ver = sample, "샘플 인식 결과예요.", ss.scan_ver + 1
-    if img and st.button("이미지로 인식(시연)", type="primary", use_container_width=True):
-        fname = (getattr(img, "name", "") or "").lower().replace(" ", "")
-        hit = next((d["name"] for d in CAT if d["name"].split("(")[0].lower().replace(" ", "") in fname), None)
-        ss.scan_name, ss.scan_ver = hit or names[zlib.crc32(img.getvalue()) % len(names)], ss.scan_ver + 1
-        ss.scan_note = "파일 이름으로 추정한 결과예요." if hit else "실제 판독(OCR) 없이 임의 추정한 결과예요. 맞는 약으로 고쳐 주세요."
-    st.caption("현재는 이미지 글자를 판독하지 않는 시연용 인식이에요.")
-    if ss.scan_name in names:
-        skey = f"wg_scan_{ss.scan_ver}"
-        pick = st.selectbox("인식된 약품(다르면 수정)", names, index=names.index(ss.scan_name), key=skey,
-                            on_change=lambda: ss.update(scan_name=ss[skey]))
-        st.caption(ss.get("scan_note", ""))
-        e = get_entry(pick)
-        with st.container(border=True):
-            st.markdown(U.med_title(e, e.get("company") or ""), unsafe_allow_html=True)
-            st.markdown(f"**효능** {short(e['effect'], 120)}  \n**복용법** {short(e['usage'], 100)}  \n**음식·음료** {short(e['intrc'], 120) or '-'}")
-            U.entry_details(e)
-            register_form(e, f"cam_{zlib.crc32(pick.encode())}")
-
-
 def page_pharmacy(alerts):
     U.page_header("주변 약국", "재고 · 동일 성분 대체 · 최저가 비교 (샘플 데이터)")
     U.alert_banner(alerts)
@@ -417,17 +386,20 @@ def page_me(alerts):
 # =========================================================
 # 라우팅
 # =========================================================
+U.brand()
 U.nav()
 U.time_panel()
 U.show_flash()
 ALERTS = compute_alerts()
 U.notify(ALERTS)
-{"홈": page_home, "복약": page_med, "상담": page_ai, "알레르기": page_allergy, "촬영": page_camera,
+{"홈": page_home, "복약": page_med, "상담": page_ai, "알레르기": page_allergy, "촬영": lambda a: scan_page.render(a, register_form),
  "약국": page_pharmacy, "내 정보": page_me}[ss.page](ALERTS)
 st.divider()
 st.caption("학습·시연용 프로토타입입니다. 약 복용의 시작·중단·변경과 대체약 선택은 의사·약사와 상의하고, 심각한 증상은 119에 도움을 요청하세요.")
 
 with st.sidebar:
+    st.subheader("화면 스타일")
+    U.theme_picker()
     st.subheader("AI 설정")
     U.bind(st.selectbox, "AI 제공자", "provider", "index", options=list(PROVIDERS))
     pid, envs, models, hint = PROVIDERS[ss.settings["provider"]]

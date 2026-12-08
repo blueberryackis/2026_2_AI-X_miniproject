@@ -424,8 +424,10 @@ def real_now():
     return datetime.now(KST).replace(tzinfo=None)
 
 
+THEME_ORIGINAL, THEME_PINK = "원래 버전", "약속! 스타일"  # 화면 테마 (세션 설정값, 약품·복용 기록과 무관)
+
 DEFAULT_SETTINGS = {
-    "speed": "1배", "expire": "10분 후", "restore": True, "reset_hour": 0, "direct": dtime(7, 50), "notif": True, "live": True,
+    "theme": THEME_ORIGINAL, "speed": "1배", "expire": "10분 후", "restore": True, "reset_hour": 0, "direct": dtime(7, 50), "notif": True, "live": True,
     "provider": "Gemini (무료 티어)", "consent": False, "model_gemini": "gemini-flash-lite-latest", "model_openai": "gpt-4o-mini",
     "custom_gemini": "", "custom_openai": "", "api_key_gemini": "", "api_key_openai": "", "api_key_mfds": "",
 }

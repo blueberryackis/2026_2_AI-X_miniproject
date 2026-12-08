@@ -8,6 +8,7 @@ import streamlit.components.v1 as components
 import dose_log as DL
 from data import DETAIL_FIELDS, TAG_LABELS, TIME_PRESETS
 from engine import allergy_conflicts, filter_foods, is_severe
+from utils import THEME_ORIGINAL, THEME_PINK, short  # noqa: E402
 from utils import (EXPIRE_OPTS, SPEEDS, all_slots, alert_text, app_now, apply_reset_hour, apply_speed, day_now, expire_left, fmt_gap,
                    go_to, next_slot, now_min, on_nav, parse_times, price_txt, real_now, remaining, request_slot_click,
                    resolve_slot_confirm, slot_taken_time, ss, start_test, stop_test, time_action)
@@ -38,12 +39,103 @@ CSS = """
 .sub {color:#6F857D; font-size:13px; line-height:1.5;}
 .thumb {width:48px; max-width:48px; border-radius:10px; border:1px solid #E3ECE8;}
 .muted {color:#82948D; font-size:12px;}
+:root {--accent:#2F9E7E; --accent-text:#245E4C; --line:#E3ECE8; --head:#F3F8F6; --card:#ffffff; --sub:#6F857D;}
+/* 옵션(칩형 선택 버튼): 기본은 흰색 알약 모양, 선택된 것만 강조색 */
+[data-testid="stPills"] button, [data-testid="stSegmentedControl"] button {background:#fff !important; color:#3D4F49 !important;
+  border:1px solid var(--line) !important; border-radius:999px !important; box-shadow:0 2px 8px rgba(0,0,0,.05);}
+[data-testid="stPills"] button[aria-checked="true"], [data-testid="stSegmentedControl"] button[aria-checked="true"] {
+  background:var(--accent) !important; border-color:var(--accent) !important; color:#fff !important;}
+/* 오늘 복용 표: 바깥 카드 하나, 헤더 행, 행 구분선 */
+.st-key-today_table {background:var(--card); border-radius:18px !important; box-shadow:0 6px 18px rgba(0,0,0,.06); padding:6px 4px;}
+.st-key-today_table [data-testid="stHorizontalBlock"] {align-items:center; padding:10px 12px; border-bottom:1px solid var(--line); flex-wrap:nowrap !important; gap:8px;}
+.st-key-today_table [data-testid="stHorizontalBlock"]:first-child {background:var(--head); border-radius:12px; border-bottom:none; margin:4px;}
+.st-key-today_table [data-testid="stHorizontalBlock"]:last-child {border-bottom:none;}
+.st-key-today_table [data-testid="column"] {min-width:0;}
+.th {font-size:13px; font-weight:700; color:var(--sub);}
+.tcell {line-height:1.45; font-size:14px;}
+.tcell .sub {font-size:12px;}
+.tcell .muted {font-size:12px;}
+@media (max-width: 640px) {.st-key-today_table .tcell {font-size:12.5px;} .st-key-today_table [data-testid="stHorizontalBlock"] {padding:8px 6px;} .st-key-today_table button {font-size:12px !important; padding:4px 6px !important;}}
 </style>
 """
 
 
+# 분홍 테마: 원래 CSS 위에 덮어쓰기만 한다(레이아웃 구조·키·상태는 건드리지 않음). 색은 :root 변수로 모아 둔다.
+PINK_CSS = """
+<style>
+:root {--rose:#B84A70; --rose-dark:#8E2446; --rose-soft:#FBE3EA; --ink:#33262C; --muted:#7A6670;
+--accent:#B84A70; --accent-text:#8E2446; --line:#F3DDE5; --head:#FBEFF3; --card:#ffffff; --sub:#7A6670;
+}
+.stApp {background:linear-gradient(180deg,#FFF8FA 0%,#FDF0F4 100%) !important;}
+[data-testid="stSidebar"] {background:#FCEAF0 !important;}
+[data-testid="stHeader"] {background:transparent !important;}
+.stApp h3 {color:var(--rose-dark) !important;}
+.stApp .stMarkdown p, .stApp .stMarkdown li {color:var(--ink);}
+.stApp hr {border-color:var(--line) !important; margin:1.2rem 0 !important;}
+.title {font-size:1.5rem; font-weight:800; color:var(--rose-dark); line-height:1.35;}
+.sub {color:var(--muted); font-size:13.5px;}
+.brand {display:flex; align-items:center; gap:10px; margin:0 0 10px;}
+.brand-mark {background:var(--rose); color:#fff; font-weight:800; font-size:1.05rem; padding:6px 14px; border-radius:16px 16px 16px 4px;}
+.brand-sub {color:var(--muted); font-size:13px;}
+.box {border:none; border-radius:18px; background:#fff; color:var(--ink); padding:14px 16px; box-shadow:0 6px 18px rgba(184,74,112,.08);}
+.box.warn {background:#FFF3E8; color:#7A4A2A; box-shadow:none;}
+.box.ok {background:#EAF7F1; color:#2E6B55; box-shadow:none;}
+.box.danger {background:#FDECEF; color:#8E2446; box-shadow:none;}
+.box.v3 {border-left:5px solid #C8374F;} .box.v2 {border-left:5px solid #E08A4B;} .box.v1, .box.v0 {border-left:5px solid #D9708F;}
+.chip {background:var(--rose-soft); color:#B23A62;}
+.chip.warn {background:#FFEBD5; color:#8A4B12;} .chip.red {background:#FDE0E2; color:#A3262B;}
+.chip.blue {background:#EEE8FB; color:#5B4AA3;} .chip.gray {background:#F1EBEE; color:#6B5B63;}
+.muted {color:var(--muted);}
+.thumb {border-radius:12px; border:1px solid var(--line);}
+.stApp button[kind="primary"], .stApp [data-testid="stBaseButton-primary"] {background:var(--rose) !important; color:#fff !important;
+  border:none !important; border-radius:999px !important; box-shadow:0 4px 12px rgba(184,74,112,.25);}
+.stApp button[kind="primary"]:hover, .stApp [data-testid="stBaseButton-primary"]:hover {background:#A23F62 !important;}
+.stApp button[kind="secondary"], .stApp [data-testid="stBaseButton-secondary"] {background:#fff !important; color:var(--rose-dark) !important;
+  border:1px solid #EFCBD8 !important; border-radius:999px !important;}
+[data-testid="stPills"] button, [data-testid="stSegmentedControl"] button {background:#fff !important; color:#6B5560 !important;
+  border:1px solid #F0D2DD !important; border-radius:999px !important; box-shadow:0 2px 8px rgba(184,74,112,.06);}
+[data-testid="stPills"] button[aria-checked="true"], [data-testid="stSegmentedControl"] button[aria-checked="true"] {
+  background:var(--rose) !important; border-color:var(--rose) !important; color:#fff !important;}
+[data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div {border-radius:12px !important;
+  border-color:#EBD0DA !important; background:#fff !important;}
+[data-baseweb="input"]:focus-within, [data-baseweb="textarea"]:focus-within, [data-baseweb="select"] > div:focus-within {
+  border-color:var(--rose) !important; box-shadow:0 0 0 3px rgba(184,74,112,.15) !important;}
+[data-testid="stExpander"] {border:1px solid var(--line) !important; border-radius:18px !important; background:#fff;
+  box-shadow:0 4px 14px rgba(184,74,112,.06); overflow:hidden;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius:18px !important; background:#fff; box-shadow:0 4px 14px rgba(184,74,112,.06);}
+[data-testid="stAlert"] {border-radius:16px !important; border:none !important;}
+[data-testid="stProgress"] div[role="progressbar"] > div:first-child {background-color:#F6DCE4 !important;}
+[data-testid="stProgress"] div[role="progressbar"] > div:first-child > div {background:var(--rose) !important;}
+[data-baseweb="tab-highlight"] {background-color:var(--rose) !important;}
+[data-baseweb="tab"][aria-selected="true"] {color:var(--rose-dark) !important;}
+@media (max-width: 640px) {.block-container {padding-left:.9rem !important; padding-right:.9rem !important;} .title {font-size:1.25rem;}}
+</style>
+"""
+
+
+def current_theme():
+    # inject_css는 init_state보다 먼저 불리므로 settings가 아직 없을 수 있다
+    return (ss.get("settings") or {}).get("theme", THEME_ORIGINAL)
+
+
+def theme_css(theme):
+    return CSS + PINK_CSS if theme == THEME_PINK else CSS
+
+
 def inject_css():
-    st.markdown(CSS, unsafe_allow_html=True)
+    st.markdown(theme_css(current_theme()), unsafe_allow_html=True)
+
+
+def theme_picker():
+    """테마 전환. 값은 ss.settings['theme']에만 저장하고 CSS만 바꾼다. 약품·복용 기록·입력값은 그대로 둔다."""
+    bind(st.segmented_control, "화면 스타일", "theme", param="default", options=[THEME_ORIGINAL, THEME_PINK],
+         label_visibility="collapsed")
+
+
+def brand():
+    if current_theme() == THEME_PINK:
+        st.markdown('<div class="brand"><span class="brand-mark">약속!</span><span class="brand-sub">오늘도 함께 챙겨요</span></div>',
+                    unsafe_allow_html=True)
 
 
 def chips(items):
@@ -221,6 +313,54 @@ def slot_state(m, i, alerts_by_slot):
     return f"{m['times'][i]} {alert_text(a)[0]}", "red" if a["level"] == "over" else "warn"
 
 
+def _slot_confirm_box(m, scope):
+    c = ss.get("slot_confirm")
+    if c and c["mid"] == m["id"] and c["slot"] in m["times"]:
+        box(esc(DL.confirm_text(c["kind"], c["slot"])), "warn")
+        y, n = st.columns(2)
+        y.button("네, 취소할게요" if c["kind"] == "ask_cancel" else "네, 미리 체크할게요", key=f"cf_yes_{scope}_{m['id']}", type="primary",
+                 on_click=resolve_slot_confirm, args=(True,), use_container_width=True)
+        n.button("아니요", key=f"cf_no_{scope}_{m['id']}", on_click=resolve_slot_confirm, args=(False,), use_container_width=True)
+
+
+TODAY_COLS = [1.25, 2.4, 1.7, 1.75]
+
+
+def today_table(meds, pick_pharm):
+    """홈 '오늘 복용' 표. 시간·약 이름·복용 방법·상태(버튼) 열. 버튼 key·클릭 처리는 slot_controls와 같은 규칙을 쓴다."""
+    if not meds:
+        return
+    now = now_min()
+    slots = sorted(((m, t) for m in meds for t in m["times"]), key=lambda x: (DL.slot_minutes(x[1]), x[0]["name"]))
+    kinds = {DL.TAKEN: "", DL.PENDING: "warn", DL.SCHEDULED: "gray"}
+    with st.container(border=True, key="today_table"):
+        for c, t in zip(st.columns(TODAY_COLS, vertical_alignment="center"), ["시간", "약 이름", "복용 방법", "상태"]):
+            c.markdown(f"<div class='th'>{t}</div>", unsafe_allow_html=True)
+        for m, slot in slots:
+            taken = DL.is_taken(ss.dose_log, day_now(), m["id"], slot)
+            status = DL.slot_status(taken, slot, now)
+            if status == DL.PENDING and DL.slot_minutes(slot) < now:
+                kind = "red"
+            else:
+                kind = kinds[status]
+            at = slot_taken_time(m["id"], slot)
+            c1, c2, c3, c4 = st.columns(TODAY_COLS, vertical_alignment="center")
+            label = DL.LABELS[status] + (f" · {at}" if taken and at else "")
+            c1.markdown(f"<div class='tcell'><b>{esc(slot)}</b><br>{chips([(label, kind)])}</div>", unsafe_allow_html=True)
+            c2.markdown(f"<div class='tcell'><b>{esc(m['name'])}</b><br><span class='muted'>잔여 {remaining(m)}개</span></div>",
+                        unsafe_allow_html=True)
+            c3.markdown(f"<div class='tcell'>{esc(short(m.get('usage') or '-', 22))}</div>", unsafe_allow_html=True)
+            c4.button("취소" if taken else "복용 체크", key=f"slot_home_{m['id']}_{slot}_{m['tver']}",
+                      icon=":material/undo:" if taken else ":material/check:",
+                      type="secondary" if taken or status == DL.SCHEDULED else "primary",
+                      on_click=request_slot_click, args=(m["id"], slot), use_container_width=True)
+    for m in meds:
+        _slot_confirm_box(m, "home")
+        if remaining(m) <= 5:
+            st.button(f"{m['name']} 재구매", key=f"low_{m['id']}", on_click=pick_pharm, args=(m["name"],), use_container_width=True,
+                      help="잔여 5개 이하 · 최저가 약국 보기")
+
+
 def slot_controls(m, scope):
     """슬롯(복용 시각)마다 '시간 · 상태 · 버튼' 한 줄씩. 버튼 key는 scope+약id+slot_id(+시각목록 버전)로 슬롯마다 고유하다.
     누른 슬롯의 상태만 보고 처리하므로 08:00을 눌러도 20:00에는 어떤 영향도 없다."""
@@ -235,13 +375,7 @@ def slot_controls(m, scope):
         c2.button("취소" if taken else "복용 체크", key=f"slot_{scope}_{m['id']}_{slot}_{m['tver']}",
                   icon=":material/undo:" if taken else ":material/check:", type="secondary" if taken or status == DL.SCHEDULED else "primary",
                   on_click=request_slot_click, args=(m["id"], slot), use_container_width=True)
-    c = ss.get("slot_confirm")
-    if c and c["mid"] == m["id"] and c["slot"] in m["times"]:
-        box(esc(DL.confirm_text(c["kind"], c["slot"])), "warn")
-        y, n = st.columns(2)
-        y.button("네, 취소할게요" if c["kind"] == "ask_cancel" else "네, 미리 체크할게요", key=f"cf_yes_{scope}_{m['id']}", type="primary",
-                 on_click=resolve_slot_confirm, args=(True,), use_container_width=True)
-        n.button("아니요", key=f"cf_no_{scope}_{m['id']}", on_click=resolve_slot_confirm, args=(False,), use_container_width=True)
+    _slot_confirm_box(m, scope)
 
 
 def med_today_card(m, alerts_by_slot, pick_pharm):
