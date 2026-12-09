@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 서울시 자치구별 도보 네트워크 공간정보.csv
 walking_network.csv
+
+# 개인 메모 (노션 작업 기록용)
+worklog_notes.json

@@ -7,12 +7,16 @@
 사용법:
     python worklog.py              # 오늘
     python worklog.py 2026-12-03   # 특정 날짜
+    python worklog.py --note "기획서 PDF 작성"            # 코드 밖에서 한 일을 오늘 기록에 더한다
+    python worklog.py 2026-12-03 --note "시연영상 제작"   # 그 날짜 기록에 더한다
+    (메모는 worklog_notes.json에 날짜별로 남아서, 다시 실행해도 지워지지 않는다)
 
 필요한 설정 (.env):
     NOTION_TOKEN = "ntn_..."                              # 노션 통합(Integration) 시크릿
     NOTION_PAGE_ID = "470fdf85528f82bebc4f8193b365a767"   # 기록할 페이지
 """
 import datetime as dt
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +26,7 @@ import requests
 ROOT = Path(__file__).parent
 API = "https://api.notion.com/v1"
 TODO_FILE = ROOT / "내일할것"
+NOTES_FILE = ROOT / "worklog_notes.json"   # 코드 밖에서 한 일 {날짜: [내용, …]}
 REPO_URL = "https://github.com/blueberryackis/2026_2_AI-X_miniproject"
 WEEKDAY = "월화수목금토일"
 
@@ -71,6 +76,19 @@ def uncommitted():
     return [line[3:] for line in git("status", "--porcelain").splitlines() if line.strip()]
 
 
+def notes_on(day):
+    if not NOTES_FILE.exists():
+        return []
+    return json.loads(NOTES_FILE.read_text(encoding="utf-8")).get(str(day), [])
+
+
+def add_notes(day, items):
+    data = json.loads(NOTES_FILE.read_text(encoding="utf-8")) if NOTES_FILE.exists() else {}
+    have = data.setdefault(str(day), [])
+    have += [i for i in items if i not in have]
+    NOTES_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def todo_lines():
     if not TODO_FILE.exists():
         return []
@@ -106,9 +124,11 @@ def build(day):
     files = sorted({f for c in commits for f in c[3]})
     add, dele = sum(c[4] for c in commits), sum(c[5] for c in commits)
 
+    notes = notes_on(day)
     kids = [block("callout", text(f"커밋 {len(commits)}개 · 바뀐 파일 {len(files)}개 · "
                                   f"+{add} / -{dele}줄"), icon={"type": "emoji", "emoji": "📊"})]
     kids.append(block("heading_3", text("✅ 한 일")))
+    kids += [block("bulleted_list_item", text("📎 ", bold=True), text(n)) for n in notes]
     if commits:
         for time, h, msg, fs, a, d in commits:
             sub = [block("bulleted_list_item", text(f, code=True)) for f in fs[:15]]
@@ -116,7 +136,7 @@ def build(day):
                 sub.append(block("bulleted_list_item", text(f"외 {len(fs) - 15}개 파일")))
             kids.append(block("bulleted_list_item", text(f"{time} ", bold=True), text(msg),
                               text(f"  ({h})", link=f"{REPO_URL}/commit/{h}"), children=sub or None))
-    else:
+    elif not notes:
         kids.append(block("paragraph", text("이날 커밋한 작업이 없어요.")))
     if pending:
         kids.append(block("heading_3", text("🕓 아직 커밋하지 않은 변경")))
@@ -177,7 +197,14 @@ def log_page(parent, token):
 
 
 def main():
-    day = dt.date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else dt.date.today()
+    args, notes = sys.argv[1:], []
+    while "--note" in args:   # --note "내용" (여러 번 써도 된다)
+        i = args.index("--note")
+        notes.append(args[i + 1])
+        del args[i:i + 2]
+    day = dt.date.fromisoformat(args[0]) if args else dt.date.today()
+    if notes:
+        add_notes(day, notes)
     token, parent = env("NOTION_TOKEN"), env("NOTION_PAGE_ID").replace("-", "")
     if not token or not parent:
         sys.exit(".env에 NOTION_TOKEN 과 NOTION_PAGE_ID 를 넣어 주세요.")
