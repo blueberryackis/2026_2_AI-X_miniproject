@@ -1,4 +1,4 @@
-streamlit>=1.40
+streamlit==1.58.0   # 배포(Streamlit Cloud)도 내 컴퓨터와 같은 버전으로
 pandas
 numpy
 networkx

@@ -135,7 +135,9 @@ st.markdown(themed("""
 @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css');
 html, body, [class*="css"], .stApp, button, input, textarea { font-family: 'Pretendard', sans-serif !important; }
 .stApp { background: %BG%; color: %INK%; }
-.block-container { max-width: 460px; padding: 1rem 1rem 5rem; }
+/* 화면 폭: 휴대폰 화면처럼 가운데 460px (Streamlit 버전마다 이름이 달라서 둘 다) */
+.block-container, [data-testid="stMainBlockContainer"] { max-width: 460px !important; padding: 1rem 1rem 5rem !important;
+    margin-left: auto !important; margin-right: auto !important; }
 #MainMenu, footer, header[data-testid="stHeader"] { visibility: hidden; height: 0; }
 h1, h2, h3, h4 { color: %INK%; letter-spacing: -0.5px; }
 
