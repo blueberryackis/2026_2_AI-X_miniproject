@@ -1,15 +1,17 @@
 """스마트로드 - 국가시범도시(세종 5-1생활권) 교통약자 이동 지원 서비스 (Streamlit)
 
-기획서 흐름
-1. 이름 + 교통약자 인증 (시연용 가버튼)
-2. AI '스마트'가 "안녕하세요? OO님, 무엇을 도와드릴까요?" 하고 버튼 3개를 보여 준다
-   - 저상버스 예약: GPS로 정류장 10m 안에 들어오면 예약 버튼에 불이 들어온다 → 자율주행버스 안전요원님 단말기로 전달
-   - 휠체어 운반 로봇: 주차로봇처럼 휠체어 밑으로 들어가 목적지까지 자율주행 (택시처럼 호출)
-   - 자율주행 전동휠체어: 휠체어가 없는 교통약자를 태우고 목적지까지 자율주행 (택시처럼 호출)
-3. 도착하면 "이용해주셔서 감사합니다" → 로봇은 자리로 돌아가고, 앱은 첫 화면으로
-로봇·전동휠체어·예약 알림은 아직 없는 서비스라 화면에서 가상으로 보여 준다.
-
-디자인: 흰 바탕 + 초록 포인트 + 검정 버튼, 지도 중심 (유니버설 디자인 길찾기 앱 느낌)
+화면 흐름
+0. 로고 애니메이션 (2초) → 시작 화면
+1. 시작: 이름 + 교통약자 인증(시연용 가버튼) + 휠체어·유모차·음성안내 선택
+2. 지도: 출발지(기본 현위치, '변경' 가능) · 도착지(검색 / 지도 누르기 / 말하기) → 정하면 바로 3으로
+3. 경로 추천: 휠체어 운반 로봇 → 저상버스 → 휠체어 운반 로봇 처럼 여러 경로 ('첫번째'처럼 말하거나 눌러서 고른다)
+4. 안내: 지도에 이동 현황 (가상)
+   - 첫 구간이 로봇이면 출발지로 로봇이 자율주행으로 온다
+   - 저상버스 정류장 10m 안에 들어가면 자동 예약 (휠체어·유모차 이용자) → 버스 단말기로 알림
+   - 하차 정류장에는 내리는 시간에 맞춰 로봇이 미리 와 있다
+   - 도착하면 "이용해주셔서 감사합니다" → 지도 화면으로
+오른쪽 위 '음성모드'를 켜면 처음부터 끝까지 말로 진행할 수 있다 (브라우저 음성 인식).
+로봇·버스 단말기 알림·인증은 아직 없는 서비스라 화면에서 가상으로 보여 준다.
 """
 import base64
 import datetime as dt
@@ -27,7 +29,7 @@ import streamlit.components.v1 as components
 
 import places
 import stops
-from callmap import callmap
+from smartmap import smartmap
 
 # 앱을 켜 둔 채로 places.py·stops.py를 고쳐도 바로 반영되게 (Streamlit은 app.py만 다시 읽는다)
 for _mod in (places, stops):
@@ -49,21 +51,12 @@ KST = dt.timezone(dt.timedelta(hours=9))
 # 시연 위치: 세종 국가시범도시 5-1생활권 (합강동)
 SEJONG = {"name": "세종 5-1생활권 (합강동)", "lat": 36.5274, "lon": 127.3349}
 WHERE_SEJONG, WHERE_GPS = "세종 5-1생활권 (시연)", "내 실제 위치 (GPS)"
-BUS_NEAR_M = 10      # 정류장에서 이만큼(m) 안에 들어오면 예약 버튼에 불이 들어온다
 GPS_EVERY = 5        # 위치 확인 주기 (초)
+INTRO_SECONDS = 2.4  # 로고 애니메이션 길이 (2초 + 사라지는 시간)
 
-SERVICES = {
-    "robot": {"icon": "🤖", "name": "휠체어 운반 로봇", "vehicle": "로봇",
-              "desc": "휠체어 밑으로 들어가 휠체어째 목적지까지 자율주행해요",
-              "board": "로봇이 도착했어요. 휠체어를 로봇 위로 올려 주세요. 로봇이 휠체어를 고정해요."},
-    "chair": {"icon": "🦽", "name": "자율주행 전동휠체어", "vehicle": "전동휠체어",
-              "desc": "휠체어가 없어도 괜찮아요. 태우고 목적지까지 자율주행해요",
-              "board": "전동휠체어가 도착했어요. 앉으신 뒤 안전벨트를 매 주세요."},
-}
-
-# 디자인 색 (흰 바탕 + 초록 포인트 + 검정 버튼)
-P = {"primary": "#1FA595", "deep": "#0B7A70", "soft": "#E3F5F2", "ink": "#14171C",
-     "muted": "#8A919B", "line": "#ECEEF1", "bg": "#F4F5F7"}
+# 디자인 색 (흰 바탕 + 민트 포인트 + 둥근 알약 버튼)
+P = {"primary": "#33C1AD", "deep": "#13897A", "soft": "#E6F7F4", "ink": "#1F2430",
+     "muted": "#8B92A0", "line": "#E6E8EC", "bg": "#F2F3F6"}
 
 
 def themed(text):
@@ -72,10 +65,41 @@ def themed(text):
     return text
 
 
+# ------------------------------------------------------------------ 이동 수단
+# 아이콘: Material Icons (Apache 2.0), 로봇은 직접 그린 전신 로봇
+ICON = {
+    "bus": '<svg viewBox="0 0 24 24"><path d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 '
+           '.55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 '
+           '0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 '
+           '1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z"/></svg>',
+    "robot": ('<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8 1.4h8a1 1 0 0 1 1 1V7H7V2.4a1 1 0 0 1 1-1zM10 3.2a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 1 0 0-2.1zM14 3.2a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 1 0 0-2.1zM8.2 8h7.6a1.2 1.2 0 0 1 1.2 1.2v6.6a1.2 1.2 0 0 1-1.2 1.2H8.2A1.2 1.2 0 0 1 7 15.8V9.2A1.2 1.2 0 0 1 8.2 8zM9.3 9.4h5.4a.5.5 0 0 1 .5.5v1.7a.5.5 0 0 1-.5.5H9.3a.5.5 0 0 1-.5-.5V9.9a.5.5 0 0 1 .5-.5zM9.2 13.3h1.3v1.4H9.2zM11.35 13.3h1.3v1.4h-1.3zM13.5 13.3h1.3v1.4h-1.3z"/><path d="M5.5 2.9H7v2.6H5.5zM17 2.9h1.5v2.6H17zM7 9.5v1.7L4.9 12v4.4H3.2v-5.5zM17 9.5v1.7l2.1.8v4.4h1.7v-5.5zM2.1 18a1.95 1.95 0 0 1 3.9 0H4.95a.9.9 0 0 0-1.8 0zM18 18a1.95 1.95 0 0 1 3.9 0h-1.05a.9.9 0 0 0-1.8 0zM8.7 17h2.3v5.6H7.4a.3.3 0 0 1-.3-.3v-.5c0-.6.6-1.1 1.6-1.4zM13 17h2.3v3.4c1 .3 1.6.8 1.6 1.4v.5a.3.3 0 0 1-.3.3H13z"/></svg>'),   # 로봇 전신 (직접 그림)
+    "chair": '<svg viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="M19 13v-2c-1.54.02-3.09-.75-4.07-1.83l-1.29-'
+             '1.43c-.17-.19-.38-.34-.61-.45-.01 0-.01-.01-.02-.01H13c-.35-.2-.75-.3-1.19-.26C10.76 7.11 10 8.04 10 '
+             '9.09V15c0 1.1.9 2 2 2h5v5h2v-5.5c0-1.1-.9-2-2-2h-3v-3.45c1.29 1.07 3.25 1.94 5 1.95zm-6.17 5c-.41 1.16-1.52 '
+             '2-2.83 2-1.66 0-3-1.34-3-3 0-1.31.84-2.41 2-2.83V12.1c-2.28.46-4 2.48-4 4.9 0 2.76 2.24 5 5 5 2.42 0 '
+             '4.44-1.72 4.9-4h-2.07z"/></svg>',
+    "walk": '<svg viewBox="0 0 24 24"><path d="M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9L7 23h2.1l1.8-8 '
+            '2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 '
+            '0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7"/></svg>',
+}
+ICON["wheel"] = ICON["chair"]
+KINDS = {   # name, 이/가, 색, 분당 속도(m), 탈 때 안내
+    "robot": {"name": "휠체어 운반 로봇", "ga": "이", "color": "#22B3A0", "speed": 66,
+              "board": "휠체어를 로봇 위로 올리면 로봇이 휠체어를 고정해요."},
+    "chair": {"name": "자율주행 전동휠체어", "ga": "가", "color": "#7A5AF8", "speed": 66,
+              "board": "전동휠체어에 앉아 안전벨트를 매 주세요."},
+    "bus": {"name": "저상버스", "ga": "가", "color": "#2E7CF6", "speed": 400, "board": ""},
+    "walk": {"name": "도보", "ga": "가", "color": "#A3A9B4", "speed": 55, "board": ""},
+    "wheel": {"name": "휠체어", "ga": "가", "color": "#A3A9B4", "speed": 50, "board": ""},
+}
+for _k, _v in KINDS.items():
+    _v["icon"] = ICON[_k]
+VEHICLES = ("robot", "chair")
+
+
 # ------------------------------------------------------------------ 로고·캐릭터 그림
-def asset_path(name):
-    """assets/logo.png, assets/smart.png 처럼 넣어 둔 그림 (png·jpg·webp 아무거나)."""
-    for ext in ("png", "jpg", "jpeg", "webp"):
+def asset_path(name, exts=("png", "jpg", "jpeg", "webp")):
+    for ext in exts:
         f = ASSETS / f"{name}.{ext}"
         if f.exists():
             return f
@@ -83,9 +107,9 @@ def asset_path(name):
 
 
 @st.cache_data
-def _data_uri(path, mtime):
+def _data_uri(path, mtime, kind="image"):
     ext = path.suffix.lstrip(".").lower().replace("jpg", "jpeg")
-    return f"data:image/{ext};base64," + base64.b64encode(path.read_bytes()).decode()
+    return f"data:{kind}/{ext};base64," + base64.b64encode(path.read_bytes()).decode()
 
 
 def image_uri(name):
@@ -93,38 +117,11 @@ def image_uri(name):
     return _data_uri(f, f.stat().st_mtime) if f else None
 
 
-# 캐릭터 그림이 아직 없을 때 쓰는 기본 '스마트' (초록 얼굴 + 안테나)
-SMART_SVG = themed("""<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
-<line x1="60" y1="18" x2="60" y2="6" stroke="%INK%" stroke-width="3" stroke-linecap="round"/>
-<circle cx="60" cy="6" r="5" fill="%INK%"/>
-<circle cx="60" cy="62" r="46" fill="%PRIMARY%"/>
-<ellipse cx="60" cy="66" rx="34" ry="30" fill="#fff" opacity=".16"/>
-<ellipse cx="44" cy="56" rx="7" ry="9" fill="#fff"/><circle cx="45" cy="58" r="4" fill="%INK%"/>
-<ellipse cx="76" cy="56" rx="7" ry="9" fill="#fff"/><circle cx="77" cy="58" r="4" fill="%INK%"/>
-<circle cx="34" cy="74" r="6" fill="#FF8FA3" opacity=".55"/><circle cx="86" cy="74" r="6" fill="#FF8FA3" opacity=".55"/>
-<ellipse class="mouth" cx="60" cy="80" rx="9" ry="5" fill="#fff"/>
-</svg>""")
-
-# 로고 그림이 없을 때: 검정 둥근 네모 안에 초록 길 모양
-LOGO_SVG = themed("""<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
-<rect width="64" height="64" rx="16" fill="%INK%"/>
-<path d="M20 48 C20 36 44 34 44 22 C44 16 39 14 34 14" stroke="%PRIMARY%" stroke-width="7" fill="none" stroke-linecap="round"/>
-<circle cx="20" cy="48" r="5" fill="%PRIMARY%"/>
-</svg>""")
-
-
 def smart_img(size):
     uri = image_uri("smart")
     if uri:
         return f'<img src="{uri}" alt="{AI}" style="width:{size}px;height:{size}px;object-fit:contain">'
-    return f'<div style="width:{size}px;height:{size}px">{SMART_SVG}</div>'
-
-
-def logo_img(size):
-    uri = image_uri("logo")
-    if uri:
-        return f'<img src="{uri}" alt="{APP}" style="height:{size}px;object-fit:contain;border-radius:{size // 4}px">'
-    return f'<span style="display:inline-block;width:{size}px;height:{size}px">{LOGO_SVG}</span>'
+    return f'<div style="width:{size}px;height:{size}px;border-radius:50%;background:%PRIMARY%"></div>'
 
 
 st.set_page_config(page_title=APP, page_icon=str(asset_path("logo") or "🛣️"), layout="centered")
@@ -134,120 +131,128 @@ st.markdown(themed("""
 <style>
 @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css');
 html, body, [class*="css"], .stApp, button, input, textarea { font-family: 'Pretendard', sans-serif !important; }
-.stApp { background: %BG%; color: %INK%; }
+.stApp { background: #fff; color: %INK%; }
 /* 화면 폭: 휴대폰 화면처럼 가운데 460px (Streamlit 버전마다 이름이 달라서 둘 다) */
-.block-container, [data-testid="stMainBlockContainer"] { max-width: 460px !important; padding: 1rem 1rem 5rem !important;
+.block-container, [data-testid="stMainBlockContainer"] { max-width: 460px !important; padding: 1rem 1rem 6rem !important;
     margin-left: auto !important; margin-right: auto !important; }
 #MainMenu, footer, header[data-testid="stHeader"] { visibility: hidden; height: 0; }
-h1, h2, h3, h4 { color: %INK%; letter-spacing: -0.5px; }
+p, label { word-break: keep-all; }
+label, [data-testid="stWidgetLabel"] p { font-weight: 800 !important; color: %INK% !important; font-size: 1.05rem !important; }
 
-/* 위쪽 머리 */
-.topbar { display: flex; justify-content: space-between; align-items: center; margin: 2px 2px 10px; }
-.topbar .brand { display: flex; align-items: center; gap: 9px; font-size: 1.2rem; font-weight: 800; color: %INK%; }
-.chip { background: #fff; border: 1px solid %LINE%; border-radius: 999px; padding: 5px 12px;
-        font-size: .8rem; font-weight: 600; color: %INK%; }
+/* 좁은 화면에서도 칸 나누기(columns)가 아래로 쌓이지 않고 한 줄로 */
+[data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 8px !important; }
+[data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { min-width: 0 !important; }
+/* 닫기(✕) 버튼: 작은 동그라미 */
+.st-key-guide_back button, .st-key-routes_back button { width: 48px; min-height: 48px; height: 48px; padding: 0;
+    border-radius: 50%; margin-left: auto; display: flex; }
 
-/* 카드 */
-.card { background: #fff; border-radius: 20px; padding: 18px; margin: 8px 0;
-        box-shadow: 0 4px 18px rgba(20,23,28,.06); color: %INK%; }
-.card .label { color: %MUTED%; font-size: .85rem; font-weight: 600; }
-.card h3 { margin: 2px 0 6px; font-size: 1.3rem; font-weight: 800; }
-.card .big { font-size: 2.2rem; font-weight: 800; letter-spacing: -1px; }
-.card .big small { font-size: 1rem; font-weight: 700; margin-left: 2px; }
-.card .sub { color: %MUTED%; font-size: .88rem; }
-.card.green { background: %PRIMARY%; color: #fff; }
-.card.green .label, .card.green .sub { color: rgba(255,255,255,.85); }
-.tag { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: .75rem; font-weight: 700; }
-.tag.low { background: %SOFT%; color: %DEEP%; }
-.tag.dark { background: %INK%; color: #fff; }
-.arr { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid %LINE%; }
-.arr b { font-size: 1.05rem; min-width: 54px; }
-.arr .when { margin-left: auto; font-weight: 800; }
-.arr .when.soon { color: %PRIMARY%; }
-.steps { margin: 10px 0 0; padding: 0; list-style: none; }
-.steps li { position: relative; padding: 0 0 12px 26px; font-size: .95rem; }
-.steps li::before { content: ""; position: absolute; left: 6px; top: 5px; width: 10px; height: 10px;
-                    border-radius: 50%; background: %PRIMARY%; }
-.steps li::after { content: ""; position: absolute; left: 10px; top: 17px; bottom: 0; width: 2px; background: %SOFT%; }
-.steps li:last-child::after { display: none; }
-.notify { background: %INK%; color: #fff; border-radius: 16px; padding: 14px 16px; margin-top: 12px; font-size: .95rem; }
-.notify small { color: #9aa3ae; display: block; margin-bottom: 6px; font-size: .78rem; }
-.demo { color: %MUTED%; font-size: .78rem; margin-top: 8px; }
+/* 맨 위: 메뉴(☰) · 음성모드 */
+.st-key-hdr_menu button { width: 52px; height: 52px; min-height: 52px; border-radius: 50%; background: #fff;
+    border: 1px solid %LINE%; box-shadow: 0 4px 14px rgba(31,36,48,.08); padding: 0; }
+.st-key-hdr_menu button p { font-size: 1.3rem; }
+.st-key-hdr_menu button > div { margin: 0 !important; justify-content: center; width: 100%; }
+.st-key-hdr_menu button > div > div:not(:first-child) { display: none !important; }   /* 숨긴 화살표 자리까지 없앤다 */
+.st-key-hdr_menu [data-testid="stPopoverButton"] svg, .st-key-hdr_menu button [data-testid="stIconMaterial"]:last-child { display: none; }
+[class*="st-key-hdr_voice"] { align-self: flex-end; margin-left: auto; }
+[class*="st-key-hdr_voice"] button { border-radius: 999px; min-height: 52px; padding: 0 20px; background: #fff;
+    border: 1px solid %LINE%; box-shadow: 0 4px 14px rgba(31,36,48,.08); color: %INK%; }
+[class*="st-key-hdr_voice"] button p { font-weight: 800; font-size: 1.02rem; }
+.st-key-hdr_voice_on button { background: %PRIMARY%; border-color: %PRIMARY%; color: #fff;
+    animation: ring 1.4s ease-out infinite; }
+.st-key-hdr_voice_on button:hover, .st-key-hdr_voice_on button:focus { color: #fff; border-color: %DEEP%; }
+@keyframes ring { from { box-shadow: 0 0 0 0 rgba(51,193,173,.55) } to { box-shadow: 0 0 0 12px rgba(51,193,173,0) } }
 
-/* 로그인 */
-.hero { padding: 26px 4px 8px; }
-.hero .kicker { color: %PRIMARY%; font-weight: 800; font-size: .9rem; margin: 14px 0 4px; }
-.hero h1 { font-size: 2.6rem; font-weight: 900; margin: 0; line-height: 1.1; letter-spacing: -1.5px; }
-.hero p { color: %INK%; font-size: 1.15rem; font-weight: 700; margin: 10px 0 0; line-height: 1.4; }
-.hero .en { color: %MUTED%; font-size: .85rem; font-weight: 500; margin-top: 4px; }
+/* 입력칸: 둥근 알약 */
+[data-testid="stTextInput"] input { background: #fff; border-radius: 999px; border: 1px solid %LINE%;
+    padding: 15px 22px; font-size: 1rem; }
+[data-testid="stTextInput"] > div > div { border: 0; background: transparent; border-radius: 999px; }
 
-/* 입력칸 */
-[data-testid="stTextInput"] input { background: #fff; border-radius: 14px; border: 1px solid %LINE%;
-    padding: 14px; font-size: 1rem; }
-[data-testid="stTextInput"] > div > div { border: 0; background: transparent; }
-label, [data-testid="stWidgetLabel"] p { font-weight: 700 !important; color: %INK% !important; }
-
-/* 버튼: 기본은 흰색, 주요 버튼은 검정 (경로 시작 버튼 느낌) */
-.stButton > button { border-radius: 14px; font-weight: 700; min-height: 3.1rem; width: 100%;
+/* 버튼: 흰 알약, 주요 버튼은 민트 */
+.stButton > button { border-radius: 999px; font-weight: 700; min-height: 3.3rem; width: 100%;
     background: #fff; border: 1px solid %LINE%; color: %INK%; }
-.stButton > button:hover { border-color: %INK%; color: %INK%; }
-.stButton > button[kind="primary"] { background: %INK%; border-color: %INK%; color: #fff; min-height: 3.6rem; font-size: 1.05rem; }
-.stButton > button[kind="primary"]:hover { background: #000; color: #fff; }
-.stButton > button:disabled { background: #E9EBEE; color: #B4B9C0; border-color: #E9EBEE; }
+.stButton > button:hover { border-color: %PRIMARY%; color: %DEEP%; }
+.stButton > button[kind="primary"] { background: %PRIMARY%; border-color: %PRIMARY%; color: #fff; min-height: 4rem; font-size: 1.15rem; }
+.stButton > button[kind="primary"]:hover { background: %DEEP%; border-color: %DEEP%; color: #fff; }
+.stButton > button:disabled, .stButton > button[kind="primary"]:disabled { background: %BG%; color: #B8BDC7; border-color: %BG%; }
 
-/* 알약 선택 (선택된 것은 검정) */
-[data-testid="stBaseButton-segmented_control"] { background: #fff; border-color: %LINE% !important; color: %INK%; font-weight: 600; }
-[data-testid="stBaseButton-segmented_controlActive"] { background: %INK% !important; border-color: %INK% !important; color: #fff !important; font-weight: 700; }
+/* 알약 고르기 (선택된 것은 민트) */
+[data-testid="stButtonGroup"] { gap: 8px; flex-wrap: wrap; }
+[data-testid^="stBaseButton-segmented_control"] { border-radius: 999px !important; border: 1px solid %LINE% !important;
+    background: #fff !important; color: %INK% !important; min-height: 3.1rem; padding: 0 20px !important; font-weight: 600; }
+[data-testid="stBaseButton-segmented_controlActive"] { background: %PRIMARY% !important; border-color: %PRIMARY% !important;
+    color: #fff !important; font-weight: 700; }
+.st-key-opts [data-testid="stButtonGroup"] > div, .st-key-opts [data-testid="stButtonGroup"] { width: 100%; }
+.st-key-opts [data-testid="stElementContainer"] { width: 100% !important; }
+.st-key-opts [role="group"] { display: flex; flex-wrap: nowrap; gap: 6px; width: 100%; max-width: none !important; }
+.st-key-opts [data-testid^="stBaseButton-segmented_control"] { flex: 1; padding: 0 8px !important; min-width: 0; }
+.st-key-opts [data-testid^="stBaseButton-segmented_control"] p { white-space: nowrap; }
+.st-key-verify button p::after { content: "  ›"; font-weight: 800; }
 
-/* 첫 화면 메뉴 카드 */
-[class*="st-key-menu_"] button { min-height: 5.6rem; justify-content: flex-start; text-align: left;
-    padding: 0 22px; border: 0; border-radius: 20px; box-shadow: 0 4px 18px rgba(20,23,28,.06); }
-[class*="st-key-menu_"] button p { font-size: 1.25rem; font-weight: 800; }
-[class*="st-key-menu_"] button > div { justify-content: flex-start; width: 100%; }
-p, .card, .hero p { word-break: keep-all; }
-[class*="st-key-menu_"] button:hover { box-shadow: 0 0 0 2px %INK% inset; }
-.st-key-menu_best button { background: %PRIMARY%; color: #fff; }
-.st-key-menu_best button:hover { color: #fff; box-shadow: 0 0 0 2px %DEEP% inset; }
-/* '추천' 표시: 작은 빨간 배지 */
-.st-key-menu_best button p span { display: inline-block; vertical-align: middle; margin-left: 8px; padding: 2px 9px;
-  font-size: .72rem !important; font-weight: 800; line-height: 1.5; color: #E5383B !important;
-  background: #fff; border-radius: 999px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
-.menu-desc { color: %MUTED%; font-size: .85rem; margin: -6px 6px 12px; }
+/* 아래 메시지 칸 */
+[data-testid="stChatInput"] { background: %BG% !important; border-radius: 999px !important; border: 0 !important; }
+[data-testid="stChatInput"] textarea { font-size: 1rem; }
+.hint { color: %MUTED%; font-size: .85rem; margin: -4px 4px 8px; }
 
-/* 저상버스 예약 버튼: 정류장 10m 안이면 초록 불이 들어온다 */
-.st-key-bus_lit button { background: %PRIMARY% !important; border: 0 !important; color: #fff !important;
-    min-height: 4.6rem; animation: glow 1s ease-in-out infinite alternate; }
-.st-key-bus_lit button p, .st-key-bus_dark button p { font-size: 1.3rem; font-weight: 800; }
-.st-key-bus_dark button { min-height: 4.6rem; }
-@keyframes glow { from { box-shadow: 0 0 4px 2px rgba(31,165,149,.35) } to { box-shadow: 0 0 22px 8px rgba(31,165,149,.75) } }
+/* 출발지·도착지 상자 */
+.st-key-odbox { background: #fff; border-radius: 22px; padding: 10px 14px 4px; border: 1px solid %LINE%;
+    box-shadow: 0 6px 20px rgba(31,36,48,.07); gap: 2px; }
+.od { display: flex; align-items: center; gap: 10px; font-size: 1rem; font-weight: 700; padding: 6px 4px; }
+.od .dot { width: 12px; height: 12px; border-radius: 50%; border: 3px solid; flex: none; }
+.od .dot.s { border-color: #18B26B; } .od .dot.d { border-color: #F0445B; }
+.od small { color: %MUTED%; font-weight: 600; margin-right: 2px; }
+.od b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-key-odbox [data-testid="stTextInput"] input { border-radius: 14px; background: %BG%; border: 0; padding: 12px 16px; }
+.st-key-b_edit_start button, .st-key-b_start_here button { min-height: 2.2rem; padding: 0 12px; font-size: .85rem;
+    background: %BG%; border: 0; }
+.st-key-b_edit_start button p, .st-key-b_start_here button p { font-size: .85rem; font-weight: 700; }
+[class*="st-key-res_"] button { justify-content: flex-start; text-align: left; border-radius: 16px; min-height: 3.6rem; }
 
-/* 🎙️ 음성으로 진행 */
-[class*="st-key-mic_"] button { background: %PRIMARY%; border: 0; color: #fff; min-height: 3.4rem; }
-[class*="st-key-mic_"] button:hover { background: %DEEP%; color: #fff; }
-[class*="st-key-mic_"] button p { font-size: 1.1rem; font-weight: 800; }
-.listening { display: flex; align-items: center; gap: 10px; justify-content: center; background: %INK%; color: #fff;
-             border-radius: 14px; min-height: 3.4rem; font-weight: 800; font-size: 1.05rem; }
-.pulse { width: 12px; height: 12px; border-radius: 50%; background: %PRIMARY%; animation: pulse 1s ease-out infinite; }
-@keyframes pulse { from { box-shadow: 0 0 0 0 rgba(31,165,149,.8) } to { box-shadow: 0 0 0 14px rgba(31,165,149,0) } }
-[data-testid="stChatInput"] textarea { font-size: .95rem; }
-[data-testid="stToggle"] p { font-weight: 600 !important; }
+/* 경로 추천 카드 */
+.odline { display: flex; align-items: center; gap: 8px; font-weight: 700; border: 1px solid %LINE%; border-radius: 18px;
+    padding: 14px 16px; }
+.odline span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 42%; }
+.meta { color: %MUTED%; font-size: .9rem; margin: 6px 4px 2px; } .meta b { color: %PRIMARY%; }
+[class*="st-key-rt_"] { position: relative; }
+[class*="st-key-rtb_"] { position: absolute !important; inset: 0; z-index: 5; }
+[class*="st-key-rtb_"] .stButton { height: 100% !important; }
+[class*="st-key-rtb_"] button { height: 100% !important; width: 100%; opacity: 0; cursor: pointer; }
+.rcard { background: #fff; border-radius: 22px; padding: 18px; border: 1px solid %LINE%; box-shadow: 0 4px 16px rgba(31,36,48,.05); }
+.rcard .lbl { color: %PRIMARY%; font-weight: 800; font-size: .95rem; }
+.rcard .lbl.other { color: %MUTED%; }
+.rcard .t { font-size: 2.4rem; font-weight: 900; letter-spacing: -1.5px; line-height: 1.2; }
+.rcard .t small { font-size: 1.1rem; font-weight: 700; margin: 0 4px 0 1px; letter-spacing: 0; }
+.rcard .r { font-size: .92rem; color: %INK%; margin: 2px 0 12px; } .rcard .r span { color: %MUTED%; }
+.seg { display: flex; gap: 3px; margin-bottom: 14px; }
+.seg div { height: 26px; border-radius: 999px; display: flex; align-items: center; justify-content: center; gap: 2px;
+    color: #fff; font-size: .72rem; font-weight: 800; min-width: 40px; }
+.seg div svg { width: 15px; height: 15px; fill: #fff; flex: none; }
+.steps { border-left: 2px solid %LINE%; margin-left: 9px; padding-left: 0; }
+.step { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px -10px; }
+.step .ic { width: 18px; height: 18px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; margin-top: 2px; }
+.step .ic svg { width: 12px; height: 12px; fill: #fff; }
+.step .k { font-weight: 800; font-size: .92rem; min-width: 118px; }
+.step .p { font-size: .92rem; } .step .p em { font-style: normal; color: %MUTED%; margin-left: 4px; }
+.chipno { display: inline-block; border: 1.5px solid #2E7CF6; color: #2E7CF6; border-radius: 6px; padding: 0 6px;
+    font-weight: 800; font-size: .8rem; margin-left: 4px; }
+.step.end { margin-bottom: 4px; } .step.end .ic { background: #fff; border: 3px solid %MUTED%; width: 16px; height: 16px; }
+.rcard .go { margin-top: 12px; border: 1px solid %LINE%; border-radius: 14px; text-align: center; padding: 12px;
+    font-weight: 800; color: %DEEP%; }
 </style>
 """), unsafe_allow_html=True)
 
 # ------------------------------------------------------------------ 상태
-DEFAULTS = {"page": "login", "nickname": "", "verified": False, "who": "장애인", "wheelchair": False,
-            "voice": True, "say": None, "say_id": 0, "sid": secrets.token_hex(4),
-            "where": WHERE_SEJONG, "gps": None, "bus_demo": False, "bus_lit": False, "bus_booking": None,
-            "service": "robot", "dest": None, "results": [], "query": "",
-            "stroller": False, "handsfree": False, "kick": False, "listen_n": 0, "last_heard": "", "bus_now": None,
-            "start": None, "edit": None, "cmd": None, "trip_phase": "setup", "map_ev": None}
+DEFAULTS = {"page": "splash", "nickname": "", "verified": False, "started": False, "who": "장애인",
+            "wheelchair": False, "stroller": False, "voice": True, "handsfree": False,
+            "say": None, "say_id": 0, "sid": secrets.token_hex(4), "listen_n": 0, "kick": False,
+            "where": WHERE_SEJONG, "gps": None, "start": None, "edit_start": False, "dest": None,
+            "dquery": "", "squery": "", "results": [], "routes": [], "route_i": 0, "map_ev": None,
+            "guide_n": 0, "cmd": None}
 for k, v in DEFAULTS.items():
     st.session_state.setdefault(k, v)
 S = st.session_state
 
 
 def button(label, **kw):
-    """화면 폭에 꽉 차는 버튼 (Streamlit 기본은 글자 길이만큼)."""
     return st.button(label, width="stretch", **kw)
 
 
@@ -264,66 +269,68 @@ def embed(page, height):
         components.html(page, height=height)
 
 
-def topbar():
-    uses = [x for x, on in (("♿ 휠체어", S.wheelchair), ("👶 유모차", S.stroller)) if on]
-    chip = (f"{S.nickname}님 · " if S.nickname else "") + (" · ".join(uses) or S.who)
-    st.markdown(f'<div class="topbar"><span class="brand">{logo_img(34)}{APP}</span>'
-                f'<span class="chip">{html.escape(chip)}</span></div>', unsafe_allow_html=True)
+def now_kst():
+    return dt.datetime.now(KST)
+
+
+def hm(t):
+    """오후 2:26"""
+    return f"{'오전' if t.hour < 12 else '오후'} {(t.hour - 1) % 12 + 1}:{t.minute:02d}"
+
+
+def dur(m):
+    """75 → '1시간 15분'"""
+    return f"{m // 60}시간 {m % 60}분" if m >= 60 else f"{m}분"
 
 
 # ------------------------------------------------------------------ 스마트 (말하는 캐릭터)
 def say(text):
-    """스마트가 소리 내어 말할 문장을 정한다 (화면 위 말풍선에도 나온다)."""
+    """스마트가 소리 내어 말할 문장을 정한다 (말풍선에도 나온다)."""
     S.say_id += 1
     S.say = {"id": f"{S.sid}-{S.say_id}", "text": re.sub(r"\s+", " ", text).strip()}
 
 
 SMART_HTML = """
 <style>
-  body { margin: 0; font-family: 'Pretendard', -apple-system, sans-serif; }
-  .box { display: flex; gap: 12px; align-items: center; background: #fff; border-radius: 20px;
-         padding: 14px 16px 14px 12px; box-shadow: 0 4px 18px rgba(20,23,28,.06); margin: 2px 4px 10px; }
-  .who { width: 76px; flex: none; text-align: center; }
-  #char { width: 70px; height: 70px; margin: 0 auto; transform-origin: 50% 100%; animation: bob 2.6s ease-in-out infinite; }
-  #char svg, #char img { width: 100%; height: 100%; }
-  .shadow { width: 44px; height: 7px; margin: -2px auto 0; border-radius: 50%; background: rgba(0,0,0,.12);
-            animation: shade 2.6s ease-in-out infinite; }
+  body { margin: 0; font-family: 'Pretendard', -apple-system, sans-serif; color: %INK%; }
+  .hero { display: flex; flex-direction: column; align-items: center; padding-top: 4px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 2px; }
+  #char { transform-origin: 50% 100%; animation: bob 2.6s ease-in-out infinite; }
+  #char img, #char div { display: block; }
   #char.talk { animation: hop .5s ease-in-out infinite; }
-  #char.talk + .shadow { animation: shade .5s ease-in-out infinite; }
-  #char.talk .mouth { animation: mouth .18s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
   @keyframes bob { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-5px) } }
-  @keyframes hop { 0%,100% { transform: translateY(0) scale(1.04,.96) } 45% { transform: translateY(-13px) scale(.96,1.05) } }
-  @keyframes shade { 0%,100% { transform: scale(1); opacity: 1 } 45% { transform: scale(.7); opacity: .6 } }
-  @keyframes mouth { from { transform: scaleY(.3) } to { transform: scaleY(1.4) } }
-  .txt { flex: 1; }
-  .name { font-size: 12px; font-weight: 800; color: %PRIMARY%; margin-bottom: 3px; }
-  #text { color: %INK%; font-size: 16px; line-height: 1.4; font-weight: 800; letter-spacing: -0.3px; word-break: keep-all; }
-  #again { margin-top: 6px; border: 0; background: %BG%; color: %MUTED%; border-radius: 999px;
-           padding: 4px 10px; font-size: 12px; font-weight: 600; font-family: inherit; cursor: pointer; }
+  @keyframes hop { 0%,100% { transform: translateY(0) scale(1.04,.96) } 45% { transform: translateY(-12px) scale(.96,1.05) } }
+  .name { margin-top: 6px; background: #fff; border: 1px solid %LINE%; border-radius: 999px; padding: 6px 18px;
+          font-weight: 800; font-size: 16px; box-shadow: 0 3px 10px rgba(31,36,48,.07); }
+  .bubble { background: %BG%; border-radius: 26px; padding: 18px 24px; font-size: 17px; line-height: 1.55;
+            word-break: keep-all; color: #3A3F4B; }
+  .hero .bubble { margin: 16px 4px 0; align-self: stretch; }
+  .row .bubble { flex: 1; padding: 12px 18px; font-size: 15px; border-radius: 20px; }
 </style>
-<div class="box">
-  <div class="who"><div id="char">__CHAR__</div><div class="shadow"></div></div>
-  <div class="txt"><div class="name">AI __AI__</div><div id="text"></div><button id="again">🔊 다시 듣기</button></div>
+<div class="__MODE__">
+  <div id="char">__CHAR__</div>
+  __NAME__
+  <div class="bubble" id="text"></div>
 </div>
 <script>
 const SAY = __SAY__, VOICE = __VOICE__, SAID_KEY = "smartroad_said";
 document.getElementById("text").textContent = SAY.text;
 const char = document.getElementById("char");
 function speak(text) {
-  // 화면(부모 창)의 음성합성을 쓴다 → 앞에서 버튼을 누른 적이 있으면 소리가 자동으로 나온다
+  // 화면(부모 창)의 음성합성을 쓴다
   let synth = window.speechSynthesis, Utter = window.SpeechSynthesisUtterance;
   try { if (window.parent.speechSynthesis) { synth = window.parent.speechSynthesis; Utter = window.parent.SpeechSynthesisUtterance; } } catch (e) {}
-  const u = new Utter(text.replace(/\\p{Extended_Pictographic}/gu, ""));   // 이모지는 읽지 않는다
+  const u = new Utter(text.replace(/\\p{Extended_Pictographic}/gu, ""));
   u.lang = "ko-KR"; u.rate = 0.95; u.pitch = 1.15;
   char.className = "talk";
   let iv = null;
   const stop = () => { char.className = ""; clearInterval(iv); };
   u.onend = stop; u.onerror = stop;
   synth.cancel(); synth.speak(u);
-  const t0 = Date.now();  // onend가 안 오는 브라우저도 있어서 직접 확인한다
+  const t0 = Date.now();
   iv = setInterval(() => { if ((Date.now() - t0 > 1200 && !synth.speaking) || Date.now() - t0 > 4000 + text.length * 300) stop(); }, 300);
 }
-document.getElementById("again").onclick = () => speak(SAY.text);
+char.onclick = () => speak(SAY.text);
 let said = null;
 try { said = localStorage.getItem(SAID_KEY); localStorage.setItem(SAID_KEY, SAY.id); } catch (e) {}
 if (VOICE && SAY.text && said !== SAY.id) speak(SAY.text);
@@ -331,54 +338,24 @@ if (VOICE && SAY.text && said !== SAY.id) speak(SAY.text);
 """
 
 
-def smart_panel():
-    """화면 위쪽의 스마트: 통통 튀며 말풍선의 말을 읽어 준다 (같은 말은 한 번만 소리 낸다)."""
+def smart(hero=False):
+    """스마트 캐릭터 + 말풍선. hero: 시작 화면처럼 크게 가운데."""
     data = S.say or {"id": "", "text": f"안녕하세요! 저는 {AI}예요."}
+    size = 104 if hero else 46
     page = themed(SMART_HTML.replace("__SAY__", json.dumps(data, ensure_ascii=False))
-                  .replace("__CHAR__", smart_img(70)).replace("__AI__", AI)
+                  .replace("__MODE__", "hero" if hero else "row").replace("__CHAR__", smart_img(size))
+                  .replace("__NAME__", f'<div class="name">{AI}</div>' if hero else "")
                   .replace("__VOICE__", "true" if S.voice else "false"))
-    lines = -(-len(data["text"]) // 18)          # 한 줄에 약 18자 → 말이 길면 말풍선을 키운다
-    embed(page, height=150 + max(0, lines - 3) * 23)
+    if hero:
+        lines = -(-len(data["text"]) // 22)
+        embed(page, height=190 + 62 + lines * 27)
+    else:
+        lines = -(-len(data["text"]) // 24)
+        embed(page, height=max(62, 28 + lines * 24))
 
 
-# ------------------------------------------------------------------ 위치
-def picker(label, options, key, value, **kw):
-    """segmented_control. 말로 바꾼 값(value)은 화면에 반영하고, 손으로 누른 값은 덮어쓰지 않는다."""
-    mark = f"_{key}_shown"
-    if key not in st.session_state or st.session_state.get(mark) != value:
-        st.session_state[key] = value
-    got = st.segmented_control(label, options, key=key, **kw) or value
-    st.session_state[mark] = got
-    return got
-
-
-def where_box():
-    """시연 위치(세종 5-1생활권) 또는 내 실제 GPS 위치를 고른다."""
-    S.where = picker("위치", [WHERE_SEJONG, WHERE_GPS], f"where_{S.page}", S.where,
-                     label_visibility="collapsed")
-    if S.where == WHERE_GPS and get_geolocation is None:
-        st.warning("GPS를 쓰려면 `pip install streamlit-js-eval` 후 다시 실행해 주세요.")
-
-
-def read_gps():
-    """브라우저에서 위치를 읽어 S.gps 에 저장한다 (키를 몇 초마다 바꿔야 새로 읽는다)."""
-    if get_geolocation is None:
-        return
-    loc = get_geolocation(component_key=f"geo_{int(time.time() // GPS_EVERY)}")
-    if loc and "coords" in loc:
-        S.gps = {"lat": loc["coords"]["latitude"], "lon": loc["coords"]["longitude"],
-                 "acc": loc["coords"].get("accuracy") or 999}
-
-
-def here():
-    """지금 위치 {lat, lon, acc, name}. GPS를 아직 못 받았으면 None."""
-    if S.where == WHERE_SEJONG:
-        return {**SEJONG, "acc": 0}
-    return {**S.gps, "name": "현위치"} if S.gps else None
-
-
-# ------------------------------------------------------------------ 음성 입력 (말로 누르기)
-# 계속 듣기: 버튼 없이 스마트 안내가 끝나면 알아서 듣고, 말이 없으면 다시 듣는다 (스마트워치처럼 손 안 쓰고)
+# ------------------------------------------------------------------ 음성 (음성모드)
+# 계속 듣기: 스마트 안내가 끝나면 알아서 듣고, 말이 없으면 다시 듣는다
 HANDSFREE_JS = """new Promise(resolve => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { resolve("__ERR__unsupported"); return; }
@@ -388,7 +365,7 @@ HANDSFREE_JS = """new Promise(resolve => {
   let over = false;
   const once = async () => {
     if (over) return;
-    await quiet();                                   // 스마트가 말하는 동안은 듣지 않는다 (제 목소리를 듣지 않게)
+    await quiet();                                   // 스마트가 말하는 동안은 듣지 않는다
     const r = new SR(); r.lang = "ko-KR"; r.interimResults = false; r.maxAlternatives = 1;
     let got = null, err = null;
     r.onresult = e => { got = e.results[0][0].transcript; };
@@ -396,54 +373,49 @@ HANDSFREE_JS = """new Promise(resolve => {
     r.onend = () => {
       if (got && got.trim() && !speaking()) { over = true; resolve(got); return; }
       if (err && !["no-speech", "aborted", "network"].includes(err)) { over = true; resolve("__ERR__" + err); return; }
-      setTimeout(once, 200);                         // 조용했으면 다시 듣기
+      setTimeout(once, 200);
     };
     try { r.start(); } catch (e) { setTimeout(once, 500); }
   };
-  setTimeout(once, 600);                             // 새 화면의 안내가 시작될 틈
+  setTimeout(once, 600);
 })"""
-VOICE_ERR = {"unsupported": "이 브라우저는 말로 입력하기를 지원하지 않아요. 크롬이나 사파리에서 열어 주세요.",
+VOICE_ERR = {"unsupported": "이 브라우저는 음성 인식을 지원하지 않아요. 크롬이나 사파리에서 열어 주세요.",
              "not-allowed": "마이크 권한을 허용해 주세요. 주소창 왼쪽 자물쇠를 눌러 마이크를 허용하면 돼요.",
              "service-not-allowed": "마이크 권한을 허용해 주세요.",
-             "no-speech": "잘 듣지 못했어요. '음성으로 진행'을 누르고 다시 말씀해 주세요.",
              "audio-capture": "마이크를 찾지 못했어요."}
 
 
-def voice_box():
-    """🎙️ 음성으로 진행 버튼 + 아래 글 입력창. 들은(적은) 문장을 한 번만 돌려준다. 없으면 None."""
-    heard = None
-    with st.container(key="voicebox"):   # 화면 위치가 바뀌지 않게 상자 하나로 (지도가 다시 만들어지지 않도록)
-        heard = _mic()
-    typed = st.chat_input("말 대신 글로 입력해도 돼요")
+def header():
+    """맨 위 줄(☰ 메뉴 · 음성모드) + 아래 메시지 칸. 말하거나 적은 문장을 돌려준다 (없으면 None)."""
+    c1, c2 = st.columns([1, 3], vertical_alignment="center")
+    with c1:
+        with st.popover("☰", key="hdr_menu"):
+            menu()
+    with c2:
+        on = S.handsfree
+        if st.button("음성모드 켜짐" if on else "음성모드", key="hdr_voice_on" if on else "hdr_voice",
+                     icon=":material/mic:"):
+            S.handsfree = not on
+            if S.handsfree:
+                S.voice = True
+                S.listen_n += 1
+                say("음성모드를 켰어요. 이제 말로 진행할 수 있어요. " + page_hint())
+            else:
+                say("음성모드를 껐어요.")
+            st.rerun()
+    heard = listen() if S.handsfree else None
+    typed = st.chat_input("메시지")
     text = typed or heard
-    if text:
-        S.last_heard = text
+    if text and re.search(r"음성\s*모드\s*(꺼|끄|종료)|그만\s*들어", text):
+        S.handsfree = False
+        say("음성모드를 껐어요.")
+        st.rerun()
     return text
 
 
-def _mic():
+def listen():
     if streamlit_js_eval is None:
-        st.caption("말로 진행하려면 `pip install streamlit-js-eval` 후 다시 실행해 주세요.")
         return None
-    if S.handsfree:
-        return _handsfree()
-    if button("🎙️  음성으로 진행", key=f"mic_{S.page}", help="버튼 없이 말만으로 다음 화면까지 진행해요"):
-        S.handsfree = True
-        S.listen_n += 1
-        st.rerun()
-    return None
-
-
-def _handsfree():
-    """음성으로 진행(계속 듣기): 들은 말을 돌려주고, 다음 실행에서 새로 듣기 시작한다."""
-    c1, c2 = st.columns([3, 2])
-    with c1:
-        st.markdown('<div class="listening"><span class="pulse"></span>계속 듣는 중 · 그냥 말씀하세요</div>',
-                    unsafe_allow_html=True)
-    with c2:
-        if button("⏸ 멈추기", key=f"hf_off_{S.page}"):
-            S.handsfree = False
-            st.rerun()
     text = streamlit_js_eval(js_expressions=HANDSFREE_JS, key=f"hf_{S.listen_n}")
     if text is None:
         return None
@@ -453,16 +425,29 @@ def _handsfree():
         S.handsfree = False
         say(VOICE_ERR.get(text[7:], "잘 듣지 못했어요. 다시 말씀해 주세요."))
         st.rerun()
-    if re.search(r"(그만|멈춰|중지)\s*(들어|듣기)?", text) and len(norm(text)) <= 8:
-        S.handsfree = False
-        say("계속 듣기를 멈췄어요. 다시 켜려면 '음성으로 진행' 버튼을 눌러 주세요.")
-        st.rerun()
     return text
+
+
+def menu():
+    st.markdown(f"**{html.escape(S.nickname or '손님')}님** · {html.escape(S.who)}")
+    S.where = picker("위치", [WHERE_SEJONG, WHERE_GPS], "where_pick", S.where)
+    S.voice = st.toggle(f"{AI} 음성안내", S.voice)
+    if S.started and button("처음 화면(지도)으로", key="m_home"):
+        to_map("")
+    if button("이름·인증 바꾸기", key="m_login"):
+        S.started = False
+        say(login_next())
+        go("login")
+
+
+def page_hint():
+    return {"login": "이름을 말씀해 주세요.", "map": "어디로 갈까요? 도착지를 말씀해 주세요.",
+            "routes": "'첫번째'처럼 경로를 골라 주세요.", "guide": "안내 중이에요."}.get(S.page, "")
 
 
 def josa(word, pair):
     """받침에 맞는 조사: josa('로봇', '을/를') → '을',  josa('병원', '으로/로') → '으로'."""
-    ch = word.strip()[-1:] or " "
+    ch = re.sub(r"\s*\([^)]*\)\s*$", "", word).strip()[-1:] or " "
     code = ord(ch) - 0xAC00 if "가" <= ch <= "힣" else -1
     has, rieul = code >= 0 and code % 28 != 0, code >= 0 and code % 28 == 8
     a, b = pair.split("/")
@@ -475,40 +460,105 @@ def norm(text):
     return re.sub(r"[\s.,!?~]", "", text or "")
 
 
-def best_match(text, options):
-    """options: {이름: [비슷한 말…]} 중 말한 것과 가장 가까운 이름. 없으면 None.
-    말 속에 들어 있는 낱말 중 가장 긴 것을 고르고, 없으면 발음이 비슷한 것을 고른다."""
-    t = norm(text)
-    found = [(len(w), name) for name, words in options.items() for w in words if w in t]
-    if found:
-        return max(found)[1]
-    score, name = max((difflib.SequenceMatcher(None, t, w).ratio(), name)
-                      for name, words in options.items() for w in words)
-    return name if score >= 0.6 else None
+def picker(label, options, key, value, **kw):
+    """segmented_control. 말로 바꾼 값(value)은 화면에 반영하고, 손으로 누른 값은 덮어쓰지 않는다."""
+    mark = f"_{key}_shown"
+    if key not in st.session_state or st.session_state.get(mark) != value:
+        st.session_state[key] = value
+    got = st.segmented_control(label, options, key=key, **kw) or value
+    st.session_state[mark] = got
+    return got
 
 
-# ------------------------------------------------------------------ 1. 로그인 화면
+# ------------------------------------------------------------------ 위치
+def read_gps():
+    if get_geolocation is None:
+        return
+    loc = get_geolocation(component_key=f"geo_{int(time.time() // GPS_EVERY)}")
+    if loc and "coords" in loc:
+        S.gps = {"lat": loc["coords"]["latitude"], "lon": loc["coords"]["longitude"],
+                 "acc": loc["coords"].get("accuracy") or 999}
+
+
+def here():
+    if S.where == WHERE_SEJONG:
+        return {**SEJONG, "name": "현위치 (세종 5-1생활권)"}
+    if S.gps:
+        return {"lat": S.gps["lat"], "lon": S.gps["lon"], "name": "현위치"}
+    return {**SEJONG, "name": "현위치를 찾는 중…"}
+
+
+def start_point():
+    """출발지: '변경'으로 정한 곳이 없으면 지금 위치 (기본)."""
+    return S.start or here()
+
+
+# ------------------------------------------------------------------ 0. 로고 (2초 애니메이션)
+SPLASH_HTML = """<!DOCTYPE html><html><head>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+<style>
+html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
+.wrap { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        animation: out .3s ease-in 2.05s forwards; }
+.glow { position: absolute; width: 300px; height: 300px; border-radius: 50%; top: 50%; left: 50%;
+        margin: -210px 0 0 -150px; background: radial-gradient(circle, rgba(106,216,194,.28), rgba(106,216,194,0) 68%);
+        transform: scale(.3); opacity: 0; animation: glow 1.1s ease-out .05s forwards, out .3s ease-in 2.05s forwards; }
+.sym { width: 124px; position: relative; opacity: 0; clip-path: inset(0 100% 0 0);
+       animation: draw .7s cubic-bezier(.6,.05,.3,1) .1s forwards, pop .45s cubic-bezier(.3,1.6,.5,1) .55s; }
+.sym img { width: 100%; display: block; }
+.word { position: relative; margin-top: 14px; opacity: 0; transform: translateY(14px); filter: blur(6px);
+        animation: up .5s ease-out .6s forwards; }
+.word .wm { width: 240px; display: block; }
+.word .sp { position: absolute; width: 30px; right: -27px; top: -20px; transform: scale(0) rotate(-20deg);
+            transform-origin: 0% 100%; animation: spark .35s cubic-bezier(.3,1.8,.5,1) 1.05s forwards; }
+.tag { margin-top: 16px; font-family: 'Pretendard', sans-serif; font-weight: 600; font-size: 15px; color: #2C6470;
+       letter-spacing: .6em; opacity: 0; display: flex; align-items: center; gap: 12px;
+       animation: tag .55s ease-out 1.1s forwards; }
+.tag i { width: 22px; height: 1.5px; background: #2C6470; opacity: .55; }
+@keyframes glow { to { transform: scale(1); opacity: 1; } }
+@keyframes draw { 0% { opacity: 1; clip-path: inset(0 100% 0 0); } 100% { opacity: 1; clip-path: inset(0 0 0 0); } }
+@keyframes pop { 0% { transform: scale(1); } 45% { transform: scale(1.08) translateY(-4px); } 100% { transform: scale(1); } }
+@keyframes up { to { opacity: 1; transform: none; filter: none; } }
+@keyframes spark { to { transform: scale(1) rotate(0); } }
+@keyframes tag { to { opacity: 1; letter-spacing: .14em; } }
+@keyframes out { to { opacity: 0; } }
+</style></head><body><div class="glow"></div><div class="wrap">
+<div class="sym"><img src="%SYM%"></div>
+<div class="word"><img class="wm" src="%WORD%" alt="스마트로드"><img class="sp" src="%SPARK%"></div>
+<div class="tag"><i></i>Door to door<i></i></div>
+</div></body></html>"""
+
+
+def page_splash():
+    st.markdown("""<style>.stApp { background: #fff !important; }
+        [data-testid="stMainBlockContainer"], .block-container { padding-top: 14vh !important; }</style>""",
+                unsafe_allow_html=True)
+    uris = {k: image_uri(k) for k in ("logo", "wordmark", "sparkle")}
+    if all(uris.values()):
+        embed(SPLASH_HTML.replace("%SYM%", uris["logo"]).replace("%WORD%", uris["wordmark"])
+              .replace("%SPARK%", uris["sparkle"]), height=420)
+        time.sleep(INTRO_SECONDS)
+    go("login")
+
+
+# ------------------------------------------------------------------ 1. 시작 화면
 WHO = ["장애인", "고령자", "임산부", "기타 교통약자"]
 WHO_DOC = {"장애인": "장애인등록증(복지카드)으로 인증",
            "고령자": "신분증으로 만 65세 이상 확인",
-           "임산부": "임신확인서 또는 출산 후 유모차 이용 임시증(2~3년)으로 인증",
-           "기타 교통약자": "관련 기관에서 발급한 임시증으로 인증"}
+           "임산부": "임신확인서 또는 유모차 이용 임시증(2~3년)으로 인증",
+           "기타 교통약자": "관련 기관 발급 임시증으로 인증"}
 WHO_WORDS = {"장애인": ["장애"], "고령자": ["고령", "노인", "어르신", "65세"], "임산부": ["임산", "임신", "임산부"],
              "기타 교통약자": ["기타"]}
-NO_RE = re.compile(r"안\s*(써|쓰|타|사용)|아니|없어|안\s*해")
+OPTS = ["휠체어", "유모차", "음성안내"]
+NO_RE = re.compile(r"안\s*(써|쓰|타|사용|들|해)|아니|없어|꺼|끄")
 
 
 def login_next():
-    """로그인에서 아직 안 한 것을 스마트가 안내한다."""
     if not S.nickname:
-        return "이름을 말씀해 주세요. '음성으로 진행'을 누르고 '김민지'처럼 말하면 돼요."
+        return "이름을 말해주시면 함께할게요!"
     if not S.verified:
-        return f"{S.nickname}님, 반가워요. '인증하기'라고 말씀해 주세요."
-    return "준비됐어요. '시작'이라고 말씀해 주세요."
-
-
-def verify():
-    S.verified = True
+        return f"{S.nickname}님, 반가워요. 교통약자 인증을 해 주세요."
+    return "준비됐어요. '시작'이라고 말하거나 시작하기를 눌러 주세요."
 
 
 def extract_name(text):
@@ -530,12 +580,13 @@ def login_voice(text):
         S.wheelchair, did = not no, True
     if "유모차" in t:
         S.stroller, did = not no, True
+    if "음성안내" in t or "안내음성" in t:
+        S.voice, did = not no, True
     if "인증" in t:
-        verify()
-        did = True
-    if re.search(r"시작|출발|들어가", t):
+        S.verified, did = True, True
+    if re.search(r"시작|들어가", t):
         if S.verified and S.nickname:
-            go_home()
+            start_app()
         say(login_next())
         return
     if not did:
@@ -545,400 +596,355 @@ def login_voice(text):
     say(login_next())
 
 
+def start_app():
+    S.started = True
+    to_map(f"안녕하세요? {S.nickname}님, 어디로 갈까요? 도착지를 말하거나 검색하거나, 지도에서 눌러 주세요.", greet=True)
+
+
 def page_login():
-    st.markdown(f'<div class="hero">{logo_img(60)}<div class="kicker">국가시범도시 · 세종 5-1생활권</div>'
-                f'<h1>{APP}</h1><p>교통약자의 이동권 보장을 위한<br>AI 이동 지원 서비스</p></div>',
-                unsafe_allow_html=True)
     if S.say is None:
         say(f"안녕하세요! 저는 {AI}예요. " + login_next())
-    smart_panel()
-    text = voice_box()
+    text = header()
     if text:
         login_voice(text)
         st.rerun()
+    smart(hero=True)
 
-    S.nickname = st.text_input("이름", S.nickname, placeholder="이름을 말하거나 입력해 주세요").strip()
-
+    S.nickname = st.text_input("이름", S.nickname, placeholder="이름을 입력해 주세요").strip()
     S.who = picker("교통약자 인증", WHO, "who_pick", S.who)
     if S.verified:
-        st.markdown(f'<div class="card green" style="padding:12px 16px"><b>✓ 교통약자 인증 완료</b>'
-                    f'<div class="sub">{html.escape(S.who)}</div></div>', unsafe_allow_html=True)
-    elif button(f"인증하기 · {WHO_DOC[S.who]}"):
+        button(f"인증 완료 · {S.who}", key="verified_ok", disabled=True)
+    elif button(f"인증하기 · {WHO_DOC[S.who]}", key="verify"):
         with st.spinner("인증하는 중…"):
-            time.sleep(1.0)
-        verify()
+            time.sleep(0.8)
+        S.verified = True
         say(login_next())
         st.rerun()
-    st.caption("시연용 화면이에요. 실제 인증 없이 버튼만 누르면 통과돼요.")
 
-    S.wheelchair = st.toggle("♿ 휠체어를 사용해요", S.wheelchair)
-    S.stroller = st.toggle("👶 유모차를 사용해요", S.stroller)
-    S.voice = st.toggle(f"🔊 {AI} 목소리로 안내 받기", S.voice)
+    on = [o for o, v in zip(OPTS, (S.wheelchair, S.stroller, S.voice)) if v]
+    with st.container(key="opts"):
+        mark = "_opts_shown"
+        if "opts_pick" not in st.session_state or st.session_state.get(mark) != on:
+            st.session_state["opts_pick"] = on
+        got = st.segmented_control("이용 옵션", OPTS, selection_mode="multi", key="opts_pick",
+                                   label_visibility="collapsed")
+        st.session_state[mark] = got
+        S.wheelchair, S.stroller, S.voice = ("휠체어" in got), ("유모차" in got), ("음성안내" in got)
 
     ready = S.verified and S.nickname
-    if button("시작하기", type="primary", disabled=not ready):
-        go_home()
+    if button("시작하기", type="primary", disabled=not ready, key="go_start"):
+        start_app()
     if not ready:
-        st.caption("이름을 적고 인증하면 시작할 수 있어요.")
+        st.markdown('<div class="hint">이름을 적고 인증하면 시작할 수 있어요.</div>', unsafe_allow_html=True)
 
 
-def go_home(first=""):
-    """첫 화면으로. first: 인사 앞에 붙일 말 (예: '이용해주셔서 감사합니다.')"""
-    say(f"{first} 안녕하세요? {S.nickname}님, 무엇을 도와드릴까요? 버튼을 누르거나 말로 골라 주세요.")
-    S.bus_booking, S.bus_lit, S.dest, S.start, S.edit = None, False, None, None, None
-    S.results, S.query, S.cmd, S.trip_phase = [], "", None, "setup"
-    go("home")
-
-
-# ------------------------------------------------------------------ 2. 첫 화면 (버튼 3개)
-MENU_WORDS = {"bus": ["저상버스", "저상", "버스", "버스예약", "저상버스예약", "정류장"],
-              "robot": ["로봇", "로보트", "휠체어로봇", "휠체어운반로봇", "운반로봇", "휠체어전용로봇", "운반"],
-              "chair": ["전동휠체어", "자율주행", "자율주행휠체어", "전동", "휠체어불러"],
-              "settings": ["설정", "이름바꿔", "인증바꿔"]}
-
-
-def best_service():
-    if S.wheelchair:
-        return "robot"
-    if S.stroller:
-        return "bus"
-    return "chair"
-
-
-def open_menu(kind):
-    if kind == "bus":
-        say("저상버스 예약이에요. 버스정류장 10미터 안으로 가면 예약 버튼에 불이 들어와요. '예약'이라고 말해도 돼요.")
-        go("bus")
-    if kind in SERVICES:
-        S.service = kind
-        S.trip_phase = "setup"
-        name = SERVICES[kind]["name"]
-        say(f"{name}{josa(name, '을/를')} 부를게요. 어디로 갈까요? 도착지를 말하거나 지도에서 눌러 주세요. "
-            f"출발지는 지금 위치예요. 바꾸려면 '출발지 수정'이라고 말씀해 주세요.")
-        go("call")
-    if kind == "settings":
-        say(login_next())
-        go("login")
-
-
-def page_home():
-    topbar()
-    smart_panel()
-    text = voice_box()
-    if text:
-        kind = best_match(text, MENU_WORDS)
-        if kind:
-            open_menu(kind)
-        say("저상버스 예약, 휠체어 운반 로봇, 자율주행 전동휠체어 중에서 골라 주세요.")
-        st.rerun()
-
-    best = best_service()
-    tag = lambda k: "  :red[추천]" if k == best else ""  # noqa: E731
-    if button(f"🚌   저상버스 예약{tag('bus')}", key="menu_best" if best == "bus" else "menu_bus"):
-        open_menu("bus")
-    st.markdown('<div class="menu-desc">정류장 10m 앞에서 예약하면 안전요원님께 바로 알려요</div>',
-                unsafe_allow_html=True)
-    for kind in ("robot", "chair"):
-        sv = SERVICES[kind]
-        if button(f"{sv['icon']}   {sv['name']}{tag(kind)}", key="menu_best" if kind == best else f"menu_{kind}"):
-            open_menu(kind)
-        st.markdown(f'<div class="menu-desc">{sv["desc"]}</div>', unsafe_allow_html=True)
-    if button("설정 · 이름과 인증 바꾸기", key="settings"):
-        open_menu("settings")
-
-
-# ------------------------------------------------------------------ 3-1. 저상버스 예약
-def arrivals_html(arr):
-    """곧 오는 버스 목록 (저상버스는 초록 표시)."""
-    if arr is None:
-        return '<div class="sub" style="margin-top:8px">실시간 도착 정보가 없는 정류장이에요.</div>'
-    if not arr:
-        return '<div class="sub" style="margin-top:8px">지금 곧 도착하는 버스가 없어요.</div>'
-    rows = []
-    for a in arr[:5]:
-        low = '<span class="tag low">♿ 저상</span>' if a["low"] else ""
-        when = "곧 도착" if a["min"] <= 1 else f'{a["min"]}분'
-        soon = " soon" if a["min"] <= 3 else ""
-        rows.append(f'<div class="arr"><b>{html.escape(a["route"])}</b>{low}'
-                    f'<span class="sub">{a["left"]}정거장 전</span><span class="when{soon}">{when}</span></div>')
-    return f'<div style="margin-top:12px">{"".join(rows)}</div>'
-
-
-def reserve_bus():
-    """지금 정류장에서 저상버스 예약 (정류장 정보는 bus_panel이 S.bus_now 에 넣어 둔다)."""
-    now = S.bus_now
-    low = now["low"]
-    S.bus_booking = {"stop": now["name"], "at": dt.datetime.now(KST).strftime("%H:%M"),
-                     "route": low["route"] if low else None, "min": low["min"] if low else None}
-    bus = f"{low['route']}번 저상버스를" if low else "다음 저상버스를"
-    say(f"{now['name']}에서 {bus} 예약했어요. 자율주행버스 안전요원님께 단말기로 전달했어요. 버스가 오면 안전요원님이 탑승을 도와드릴 거예요.")
-
-
-@st.fragment(run_every=GPS_EVERY)
-def bus_panel():
-    """몇 초마다 위치를 확인해서, 가장 가까운 정류장 10m 안이면 예약 버튼에 불을 켠다."""
-    if S.where == WHERE_GPS:
-        read_gps()
-    pos = here()
-    if not pos:
-        st.info("📍 내 위치를 찾는 중이에요… (브라우저 위치 권한을 허용해 주세요)")
-        return
-    near = stops.nearby(pos["lat"], pos["lon"])
-    if not near:
-        st.warning("주변 정류장 정보를 찾지 못했어요.")
-        return
-    stop = near[0]
-    dist = 0.0 if S.bus_demo else stop["dist"]
-    lit = dist <= BUS_NEAR_M
-    name = "가까운 정류장" if stop["name"] == "이름 없는 정류장" else stop["name"]
-    arr = stops.arrivals(stop)
-    S.bus_now = {"name": name, "lit": lit, "low": next((a for a in arr or [] if a["low"]), None)}
-    status = "예약할 수 있어요" if lit else f"{BUS_NEAR_M}m 안으로 가면 버튼에 불이 들어와요"
-    st.markdown(f'<div class="card{" green" if lit else ""}"><div class="label">가장 가까운 정류장</div>'
-                f'<h3>🚏 {html.escape(name)}</h3><div class="big">{round(dist)}<small>m</small></div>'
-                f'<div class="sub">{status} · 정확도 ±{round(pos["acc"])}m</div></div>', unsafe_allow_html=True)
-    if lit and not S.bus_lit:  # 막 들어왔으면 스마트가 알려 준다
-        S.bus_lit = True
-        say("정류장에 도착했어요. 저상버스 예약 버튼을 누르거나 '예약'이라고 말씀해 주세요.")
-        st.rerun(scope="app")
-    S.bus_lit = lit
-    with st.container(key="bus_lit" if lit else "bus_dark"):
-        if button("🚌  저상버스 예약", key="bus_reserve", disabled=not lit):
-            reserve_bus()
-            st.rerun(scope="app")
-    st.markdown(f'<div class="card"><div class="label">곧 도착하는 버스 · 실시간</div>{arrivals_html(arr)}</div>',
-                unsafe_allow_html=True)
-
-
-def bus_voice(text):
-    t = norm(text)
-    if re.search(r"처음|홈|메인|첫화면|돌아가", t):
-        go_home()
-    if S.bus_booking:
-        if "취소" in t:
-            S.bus_booking, S.bus_lit = None, False
-            say("예약을 취소했어요.")
-        else:
-            say("예약이 끝났어요. '처음으로' 또는 '예약 취소'라고 말씀해 주세요.")
-        return
-    if "시연" in t:
-        S.bus_demo = not NO_RE.search(text) and "끄" not in t
-        say("시연 모드를 켰어요. 정류장 바로 앞에 있다고 가정할게요." if S.bus_demo else "시연 모드를 껐어요.")
-    elif "예약" in t:
-        if S.bus_now and S.bus_now["lit"]:
-            reserve_bus()
-        else:
-            say(f"정류장 {BUS_NEAR_M}미터 안에서만 예약할 수 있어요. 정류장 가까이 가 주세요.")
-    elif re.search(r"내위치|GPS|지피에스", t, re.I):
-        S.where = WHERE_GPS
-        say("내 실제 위치로 정류장을 찾을게요.")
-    elif "세종" in t:
-        S.where = WHERE_SEJONG
-        say("세종 5-1생활권 시연 위치로 바꿨어요.")
-    else:
-        say("'예약', '시연', '처음으로' 중에서 말씀해 주세요.")
-
-
-def page_bus():
-    topbar()
-    smart_panel()
-    text = voice_box()
-    if text:
-        bus_voice(text)
-        st.rerun()
-    b = S.bus_booking
-    if b:
-        stop = html.escape(b["stop"])
-        bus = f"{html.escape(b['route'])}번 저상버스" if b["route"] else "다음 저상버스"
-        when = f" · 약 {b['min']}분 후 도착" if b["min"] is not None else ""
-        st.markdown(f'<div class="card green"><div class="label">예약 완료 · {b["at"]}</div>'
-                    f'<h3>✓ {bus}</h3><div class="sub">{stop}{when}</div></div>'
-                    f'<div class="card"><div class="label">이렇게 진행돼요</div><ul class="steps">'
-                    f'<li>{bus}에 예약됐어요</li><li>자율주행버스 안전요원님 단말기로 전달됐어요</li>'
-                    f'<li>버스가 서면 안전요원님이 경사판을 내려 탑승을 도와드려요</li></ul>'
-                    f'<div class="notify"><small>🚌 자율주행버스 안전요원 단말기 (예시)</small>'
-                    f'🔔 "{stop}, 예약자가 있습니다. 탑승을 도와주세요."</div>'
-                    f'<div class="demo">시연용 화면이에요. 실제로 예약되지는 않아요.</div></div>',
-                    unsafe_allow_html=True)
-        if button("처음으로", type="primary"):
-            go_home()
-        if button("예약 취소"):
-            S.bus_booking, S.bus_lit = None, False
-            say("예약을 취소했어요.")
-            st.rerun()
-        return
-    where_box()
-    S.bus_demo = st.toggle("🧪 시연: 정류장 바로 앞에 서 있다고 가정", S.bus_demo)
-    bus_panel()
-    if button("처음으로"):
-        go_home()
-
-
-# ------------------------------------------------------------------ 3-2. 로봇 · 전동휠체어 부르기 (택시처럼)
-PLACE_TAIL = re.compile(r"\s*(으로|로|까지|에|에서)?\s*(가\s*줘|가\s*주세요|가고\s*싶어(요)?|갈래(요)?|가자|해\s*줘|해\s*주세요|"
-                        r"바꿔\s*줘|정해\s*줘|이야|야|요|입니다|이에요|예요)?\s*$")
+# ------------------------------------------------------------------ 2. 지도 (출발지·도착지)
+PLACE_TAIL = re.compile(r"\s*(으로|로|까지|에|에서)?\s*(데려\s*다\s*(줘|주세요)|가\s*줘|가\s*주세요|가고\s*싶어(요)?|"
+                        r"갈래(요)?|가자|해\s*줘|해\s*주세요|바꿔\s*줘|정해\s*줘|이야|야|요|입니다|이에요|예요)?\s*$")
 PLACE_HEAD = re.compile(r"^\s*(도착지|목적지|출발지|출발|도착)\s*(는|은|를|을|가|이)?\s*")
 
 
 def place_words(text):
     """'도착지는 세종충남대병원으로 가 줘' → '세종충남대병원'"""
-    t = PLACE_HEAD.sub("", text.strip())
-    t = PLACE_TAIL.sub("", t).strip()
-    return t
+    return PLACE_TAIL.sub("", PLACE_HEAD.sub("", text.strip())).strip()
 
 
-def start_point():
-    """출발지: '출발지 수정'으로 정한 곳이 없으면 지금 위치 (기본)."""
-    if S.start:
-        return S.start
-    pos = here()
-    if pos:
-        name = "현위치" if S.where == WHERE_GPS else "세종 5-1생활권 (시연 위치)"
-        return {"lat": pos["lat"], "lon": pos["lon"], "name": name}
-    return {"lat": SEJONG["lat"], "lon": SEJONG["lon"], "name": "현위치를 찾는 중…"}
+def to_map(msg, greet=False):
+    """지도 화면으로 (도착지·경로는 비운다)."""
+    S.dest, S.routes, S.results, S.dquery, S.squery, S.edit_start, S.cmd = None, [], [], "", "", False, None
+    if not greet and msg is not None:
+        msg = f"{msg} 또 어디로 갈까요?".strip()
+    if msg:
+        say(msg)
+    go("map")
 
 
-def set_place(which, place):
-    """도착지(dest) 또는 출발지(start)를 정하고 스마트가 알려 준다."""
-    p = {"lat": place["lat"], "lon": place["lon"], "name": place["name"]}
-    sv = SERVICES[S.service]
-    if which == "start":
-        S.start, S.edit = p, None
-        nxt = "이제 도착지를 말씀해 주세요." if not S.dest else f"'{sv['vehicle']} 불러줘'라고 말씀해 주세요."
-        say(f"출발지를 {p['name']}{josa(p['name'], '으로/로')} 정했어요. {nxt}")
-    else:
-        S.dest = p
-        say(f"도착지를 {p['name']}{josa(p['name'], '으로/로')} 정했어요. '{sv['vehicle']} 불러줘'라고 말하거나 아래 버튼을 눌러 주세요.")
-    S.results = []
+def set_start(place):
+    S.start = {"lat": place["lat"], "lon": place["lon"], "name": place["name"]}
+    S.edit_start, S.results, S.squery = False, [], ""
+    say(f"출발지를 {place['name']}{josa(place['name'], '으로/로')} 바꿨어요. 이제 도착지를 말씀해 주세요.")
 
 
-def send_map(action):
-    S.cmd = {"n": (S.cmd or {"n": 0})["n"] + 1, "action": action}
+def set_dest(place):
+    """도착지를 정하면 바로 경로 추천 화면으로."""
+    S.dest = {"lat": place["lat"], "lon": place["lon"], "name": place["name"]}
+    S.results, S.dquery = [], ""
+    S.routes = plan_routes(start_point(), S.dest)
+    n = len(S.routes)
+    say(f"{S.dest['name']}까지 갈 수 있는 경로 {n}개를 찾았어요. "
+        + ("'첫번째', '두번째'처럼 말하거나 원하는 경로를 눌러 주세요." if n > 1 else "경로를 누르거나 '첫번째'라고 말씀해 주세요."))
+    go("routes")
 
 
-def call_voice(text):
+def map_voice(text):
     t = norm(text)
-    sv = SERVICES[S.service]
-    phase = S.trip_phase
-    if re.search(r"처음|홈|메인|첫화면", t):
-        go_home()
-    if phase == "setup":
-        if re.search(r"출발지?(를|을)?(수정|변경|바꾸|바꿔|다시)", t):
-            S.edit = "start"
-            say("출발지를 말씀하시거나 지도에서 눌러 주세요.")
-            return
-        if S.edit == "start" and re.search(r"현위치|지금위치|내위치|여기", t):
-            S.start, S.edit = None, None
-            say("출발지를 지금 위치로 했어요.")
-            return
-        if re.search(r"부르|불러|호출|와줘|오라", t):
-            if S.dest and not S.edit:
-                send_map("call")
-                say(f"{sv['vehicle']}{josa(sv['vehicle'], '을/를')} 부를게요.")
-            else:
-                say("먼저 도착지를 말씀해 주세요.")
-            return
-        if re.search(r"내위치|GPS|지피에스", t, re.I) and not place_words(text).replace("내위치", ""):
-            S.where = WHERE_GPS
-            say("내 실제 위치를 출발지로 할게요.")
-            return
-        words = place_words(text)
-        start = start_point()
-        found = places.find_place(words, start["lat"], start["lon"]) if words else None
-        if found:
-            set_place("start" if S.edit == "start" else "dest", found)
-        else:
-            say(f"'{words or text}'(이)라는 곳을 찾지 못했어요. 건물 이름이나 주소로 다시 말씀해 주세요.")
-    elif phase == "coming" and "취소" in t:
-        send_map("cancel")
-    elif phase == "board" and re.search(r"출발|가자|가줘|타", t):
-        send_map("ride")
-    elif phase == "ride" and "도착" in t:
-        send_map("arrive")
+    if re.search(r"출발지?(를|을)?(변경|수정|바꾸|바꿔|다시)", t):
+        S.edit_start = True
+        say("출발지를 말씀하시거나 지도에서 눌러 주세요.")
+        return
+    if S.edit_start and re.search(r"현위치|지금위치|내위치|여기", t):
+        S.start, S.edit_start = None, False
+        say("출발지를 현위치로 했어요. 도착지를 말씀해 주세요.")
+        return
+    words = place_words(text)
+    if not words:
+        say(page_hint())
+        return
+    s = start_point()
+    found = places.find_place(words, s["lat"], s["lon"])
+    if not found:
+        say(f"'{words}'(이)라는 곳을 찾지 못했어요. 건물 이름이나 주소로 다시 말씀해 주세요.")
+        return
+    if S.edit_start:
+        set_start(found)
     else:
-        say({"coming": f"{sv['vehicle']}{josa(sv['vehicle'], '이/가')} 오고 있어요. 취소하려면 '취소'라고 말씀해 주세요.",
-             "board": "준비되면 '출발'이라고 말씀해 주세요.",
-             "ride": "가는 중이에요. 시연할 때는 '도착'이라고 말해도 돼요."}.get(phase, "잠시만 기다려 주세요."))
+        set_dest(found)
 
 
-def page_call():
-    sv = SERVICES[S.service]
-    topbar()
-    smart_panel()
-    text = voice_box()
+def search(q, which):
+    s = start_point()
+    S.results = [dict(r, which=which) for r in places.kakao_near(q, s["lat"], s["lon"])] if q else []
+
+
+def page_map():
+    if S.where == WHERE_GPS:
+        read_gps()
+    text = header()
     if text:
-        call_voice(text)
+        map_voice(text)
         st.rerun()
-    with st.container(key="setup"):
-        if S.trip_phase == "setup":
-            setup_controls()
-
-    cfg = {"start": start_point(), "dest": S.dest, "edit": S.edit, "cmd": S.cmd, "gps": S.where == WHERE_GPS,
-           "icon": sv["icon"], "vehicle": sv["vehicle"], "name": sv["name"], "board": sv["board"], "voice": S.voice,
-           "vi": sv["vehicle"] + josa(sv["vehicle"], "이/가"), "vn": sv["vehicle"] + josa(sv["vehicle"], "은/는")}
-    ev = callmap(cfg=cfg, key="callmap", default=None)
-    handle_map_event(ev)
-    if S.trip_phase == "setup" and button("처음으로"):
-        go_home()
-
-
-def setup_controls():
-    """위치 고르기 · 장소 검색 · 출발지 수정 (부르기 전에만 보인다)."""
-    if True:
-        where_box()
-        if S.where == WHERE_GPS:
-            read_gps()
-        editing = S.edit == "start"
-        c1, c2 = st.columns([3, 2])
-        with c1:   # 도착지(출발지 수정 중이면 출발지) 검색
-            q = st.text_input("장소 검색", S.query, label_visibility="collapsed",
-                              placeholder="🔍  출발지 검색" if editing else "🔍  도착지 검색 (예: 세종충남대병원)").strip()
+    s = start_point()
+    with st.container(key="odbox"):
+        c1, c2 = st.columns([4, 1.25], vertical_alignment="center")
+        with c1:
+            if S.edit_start:
+                q = st.text_input("출발지 검색", S.squery, placeholder="출발지 검색 (장소·주소)", label_visibility="collapsed").strip()
+                if q != S.squery:
+                    S.squery = q
+                    search(q, "start")
+            else:
+                st.markdown(f'<div class="od"><span class="dot s"></span><small>출발</small><b>{html.escape(s["name"])}</b></div>',
+                            unsafe_allow_html=True)
         with c2:
-            if editing:
-                if button("현위치로", key="start_here"):
-                    S.start, S.edit = None, None
-                    say("출발지를 지금 위치로 했어요.")
+            if S.edit_start:
+                if button("현위치", key="b_start_here"):
+                    S.start, S.edit_start, S.results = None, False, []
+                    say("출발지를 현위치로 했어요. 도착지를 말씀해 주세요.")
                     st.rerun()
-            elif button("출발지 수정", key="edit_start"):
-                S.edit = "start"
-                say("출발지를 말씀하시거나 지도에서 눌러 주세요.")
+            elif button("변경", key="b_edit_start"):
+                S.edit_start = True
+                say("출발지를 말씀하시거나, 검색하거나, 지도에서 눌러 주세요.")
                 st.rerun()
-        if q != S.query:
-            S.query = q
-            start = start_point()
-            S.results = places.kakao_near(q, start["lat"], start["lon"]) if q else []
-        if S.query and not S.results and not S.dest:
-            st.info("검색 결과가 없어요. 지도를 눌러 정해도 돼요.")
-        for i, r in enumerate(S.results):
-            km = f"{r['dist'] / 1000:.1f}km · " if r.get("dist") else ""
-            if button(f"📍 {r['name']}  ·  {km}{r['address']}", key=f"res{i}"):
-                set_place("start" if editing else "dest", r)
-                S.query = ""
-                st.rerun()
+        q = st.text_input("도착지 검색", S.dquery, placeholder="어디로 갈까요? (장소·주소 검색)",
+                          label_visibility="collapsed").strip()
+        if q != S.dquery:
+            S.dquery = q
+            search(q, "dest")
+    if (S.dquery or S.squery) and not S.results:
+        st.markdown('<div class="hint">검색 결과가 없어요. 지도를 눌러 정해도 돼요.</div>', unsafe_allow_html=True)
+    for i, r in enumerate(S.results[:5]):
+        km = f"{r['dist'] / 1000:.1f}km · " if r.get("dist") else ""
+        if button(f"{r['name']}  ·  {km}{r['address']}", key=f"res_{i}"):
+            (set_start if r["which"] == "start" else set_dest)(r)
+            st.rerun()
 
-
-def handle_map_event(ev):
-    """지도에서 일어난 일 (누른 곳, 진행 단계, 도착·취소)을 한 번만 처리한다."""
+    ev = smartmap(cfg={"mode": "pick", "start": s, "dest": S.dest, "edit": S.edit_start, "height": 380},
+                  key="pickmap", default=None)
     if ev and ev.get("n") != S.map_ev:
         S.map_ev = ev["n"]
         if ev["kind"] == "pick":
             name = places.address_of(round(ev["lat"], 5), round(ev["lon"], 5)) or "지도에서 고른 곳"
-            set_place(ev["which"], {"lat": ev["lat"], "lon": ev["lon"], "name": name})
+            place = {"lat": ev["lat"], "lon": ev["lon"], "name": name}
+            (set_start if ev["which"] == "start" else set_dest)(place)
             st.rerun()
-        elif ev["kind"] == "phase":
-            S.trip_phase = ev["phase"]
-            if ev["phase"] in ("coming", "board"):
-                st.rerun()   # 검색창 등을 숨긴다
-        elif ev["kind"] == "done":
-            go_home("이용해주셔서 감사합니다.")
-        elif ev["kind"] == "cancel":
-            go_home("호출을 취소했어요.")
+    smart()
+
+
+# ------------------------------------------------------------------ 3. 경로 추천
+def stop_name(stop, other):
+    return other if stop["name"] == "이름 없는 정류장" else stop["name"]
+
+
+def _leg(kind, a, b, an, bn, extra=0, route="", ready=False):
+    m = stops.dist_m(a[0], a[1], b[0], b[1]) * (1.25 if kind == "bus" else 1.15)   # 길이 돌아가는 만큼
+    return {"kind": kind, "from": a, "to": b, "a": an, "b": bn, "m": round(m), "route": route, "ready": ready,
+            "min": max(1, round(m / KINDS[kind]["speed"])) + extra}
+
+
+def plan_routes(start, dest):
+    """여러 경로 추천. 휠체어 이용자는 휠체어 운반 로봇, 그 밖은 자율주행 전동휠체어를 기본으로 하고,
+    멀면 저상버스를 잇는다 (하차 정류장 로봇은 미리 와서 기다린다)."""
+    hero = "robot" if S.wheelchair else "walk" if S.stroller else "chair"
+    own = "wheel" if S.wheelchair else "walk"
+    s, d = [start["lat"], start["lon"]], [dest["lat"], dest["lon"]]
+    far = stops.dist_m(*s, *d)
+    cands = []
+    bus = None
+    if far > 800:
+        b, a = stops.nearby(*s, limit=1), stops.nearby(*d, limit=1)
+        if b and a and b[0]["name"] != a[0]["name"] and stops.dist_m(b[0]["lat"], b[0]["lon"], a[0]["lat"], a[0]["lon"]) > 400:
+            bus = (b[0], a[0])
+    if bus:
+        b, a = bus
+        bn, an = stop_name(b, "출발 정류장"), stop_name(a, "도착 정류장")
+        low = next((x for x in stops.arrivals(b) or [] if x["low"]), None)
+        route, wait = (low["route"], low["min"]) if low else ("", 6)
+        bp, ap = [b["lat"], b["lon"]], [a["lat"], a["lon"]]
+
+        def via_bus(first, last):
+            return [_leg(first, s, bp, start["name"], bn, extra=3 if first in VEHICLES else 0),
+                    _leg("bus", bp, ap, bn, an, extra=wait, route=route),
+                    _leg(last, ap, d, an, dest["name"], ready=last in VEHICLES)]
+        cands.append(via_bus(hero, hero))
+        if hero in VEHICLES:
+            cands.append(via_bus(own, hero))
+            cands.append(via_bus(own, own))
+    if hero in VEHICLES:
+        cands.append([_leg(hero, s, d, start["name"], dest["name"], extra=3)])
+    if far <= 2500 or not cands:
+        cands.append([_leg(own, s, d, start["name"], dest["name"])])
+    routes = [{"legs": legs, "min": sum(x["min"] for x in legs)} for legs in cands]
+    first = routes[0]
+    rest = sorted(routes[1:], key=lambda r: r["min"])
+    return [first] + rest[:2]   # 첫 번째는 교통약자 맞춤 추천, 나머지는 빠른 순
+
+
+def route_card(r, i):
+    t0 = now_kst()
+    t1 = t0 + dt.timedelta(minutes=r["min"])
+    m = r["min"]
+    big = (f"{m // 60}<small>시간</small>{m % 60}<small>분</small>" if m >= 60 else f"{m}<small>분</small>")
+    buses = sum(1 for x in r["legs"] if x["kind"] == "bus")
+    robots = sum(1 for x in r["legs"] if x["kind"] in VEHICLES)
+    extra = " · ".join(x for x in (f"저상버스 {buses}회" if buses else "", f"로봇·전동휠체어 {robots}회" if robots else "") if x)
+    seg = "".join(f'<div style="flex:{max(x["min"], 4)};background:{KINDS[x["kind"]]["color"]}">'
+                  f'{KINDS[x["kind"]]["icon"]}{x["min"]}분</div>' for x in r["legs"])
+    steps = ""
+    for x in r["legs"]:
+        k = KINDS[x["kind"]]
+        chip = f'<span class="chipno">{html.escape(x["route"])}</span>' if x["kind"] == "bus" and x["route"] else ""
+        note = " · 미리 대기" if x["ready"] else ""
+        steps += (f'<div class="step"><span class="ic" style="background:{k["color"]}">{k["icon"]}</span>'
+                  f'<span class="k" style="color:{k["color"]}">{k["name"]}{chip}</span>'
+                  f'<span class="p">{html.escape(x["a"])}<em>{x["min"]}분{note}</em></span></div>')
+    steps += (f'<div class="step end"><span class="ic"></span><span class="k" style="color:{P["muted"]}">도착</span>'
+              f'<span class="p">{html.escape(r["legs"][-1]["b"])}</span></div>')
+    label = "추천" if i == 0 else f"{i + 1}번째 경로"
+    return (f'<div class="rcard"><div class="lbl{"" if i == 0 else " other"}">{label}</div>'
+            f'<div class="t">{big}</div><div class="r">{hm(t0)} – {hm(t1)}'
+            f'{f"<span> | {extra}</span>" if extra else ""}</div><div class="seg">{seg}</div>'
+            f'<div class="steps">{steps}</div><div class="go">이 경로로 안내 시작</div></div>')
+
+
+ORDINAL = [r"첫|1번|일번|하나|처음거", r"두|둘|2번|이번째", r"세|셋|3번|삼번"]
+
+
+def choose(i):
+    S.route_i, S.guide_n, S.cmd = i, S.guide_n + 1, None
+    first = S.routes[i]["legs"][0]
+    if first["kind"] in VEHICLES:
+        k = KINDS[first["kind"]]
+        say(f"{i + 1}번째 경로로 안내할게요. {k['name']}{k['ga']} 출발지로 자율주행해서 오고 있어요.")
+    else:
+        say(f"{i + 1}번째 경로로 안내를 시작할게요.")
+    go("guide")
+
+
+def routes_voice(text):
+    t = norm(text)
+    if re.search(r"뒤로|다시|취소|처음|다른곳", t):
+        to_map("", greet=True)
+    for i, pat in enumerate(ORDINAL):
+        if re.search(pat, t) and i < len(S.routes):
+            choose(i)
+    say("'첫번째', '두번째'처럼 경로를 골라 주세요.")
+
+
+def odline(back_key):
+    s, d = start_point(), S.dest
+    c1, c2 = st.columns([6, 1], vertical_alignment="center")
+    with c1:
+        st.markdown(f'<div class="odline"><span class="od" style="padding:0"><span class="dot s"></span></span>'
+                    f'<span>{html.escape(s["name"])}</span>→<span class="od" style="padding:0"><span class="dot d"></span></span>'
+                    f'<span>{html.escape(d["name"])}</span></div>',
+                    unsafe_allow_html=True)
+    with c2:
+        return button("✕", key=back_key)
+
+
+def page_routes():
+    if not S.routes:
+        to_map("", greet=True)
+    text = header()
+    if text:
+        routes_voice(text)
+        st.rerun()
+    if odline("routes_back"):
+        to_map("어디로 갈까요? 도착지를 말씀해 주세요.", greet=True)
+    smart()
+    st.markdown(f'<div class="meta">오늘 <b>{now_kst():%H:%M} 출발</b> · 교통약자 맞춤 추천순</div>', unsafe_allow_html=True)
+    for i, r in enumerate(S.routes):
+        with st.container(key=f"rt_{i}"):
+            st.markdown(route_card(r, i), unsafe_allow_html=True)
+            if button(f"{i + 1}번째 경로 선택", key=f"rtb_{i}"):
+                choose(i)
+
+
+# ------------------------------------------------------------------ 4. 안내 (이동 현황)
+def guide_cmd(action):
+    S.cmd = {"n": (S.cmd or {"n": 0})["n"] + 1, "action": action}
+
+
+def guide_voice(text):
+    t = norm(text)
+    if re.search(r"예약", t):
+        guide_cmd("reserve")
+    elif re.search(r"건너뛰|빨리", t):
+        guide_cmd("skip")
+    elif re.search(r"출발|탔|탑승", t):
+        guide_cmd("depart")
+    elif re.search(r"도착|내렸", t):
+        guide_cmd("alight")
+    elif re.search(r"종료|취소|그만|처음", t):
+        to_map("안내를 종료했어요.")
+
+
+def page_guide():
+    if not S.routes:
+        to_map("", greet=True)
+    text = header()
+    if text:
+        guide_voice(text)
+    r = S.routes[S.route_i]
+    s, d = start_point(), S.dest
+    c1, c2 = st.columns([6, 1], vertical_alignment="center")
+    with c1:
+        st.markdown(f'<div class="odline" style="flex-direction:column;align-items:stretch;gap:0;padding:6px 16px">'
+                    f'<div class="od"><span class="dot s"></span><b>{html.escape(s["name"])}</b></div>'
+                    f'<div style="border-top:1px solid {P["line"]}"></div>'
+                    f'<div class="od"><span class="dot d"></span><b>{html.escape(d["name"])}</b></div></div>',
+                    unsafe_allow_html=True)
+    with c2:
+        if button("✕", key="guide_back"):
+            to_map("안내를 종료했어요.")
+    t0 = now_kst()
+    cfg = {"mode": "guide", "legs": r["legs"], "kinds": KINDS, "voice": S.voice, "cmd": S.cmd, "height": 330,
+           "range": f"{hm(t0)} – {hm(t0 + dt.timedelta(minutes=r['min']))} · {dur(r['min'])}",
+           "autobus": bool(S.wheelchair or S.stroller)}
+    ev = smartmap(cfg=cfg, key=f"guide_{S.guide_n}", default=None)
+    if ev and ev.get("n") != S.map_ev:
+        S.map_ev = ev["n"]
+        if ev["kind"] == "done":
+            to_map("이용해주셔서 감사합니다. 또 어디로 갈까요? 도착지를 입력해주세요.", greet=True)
+        elif ev["kind"] == "stop":
+            to_map("안내를 종료했어요.")
 
 
 # ------------------------------------------------------------------ 시작
-if S.page != "login" and not S.verified:
+if S.page not in ("splash", "login") and not S.started:
     S.page = "login"
-{"login": page_login, "home": page_home, "bus": page_bus, "call": page_call}[S.page]()
-if S.kick:   # 계속 듣기: 들은 말을 처리했으면 바로 다음 듣기를 시작
+{"splash": page_splash, "login": page_login, "map": page_map, "routes": page_routes,
+ "guide": page_guide}[S.page]()
+if S.kick:   # 음성모드: 들은 말을 처리했으면 바로 다음 듣기를 시작
     S.kick = False
     st.rerun()
