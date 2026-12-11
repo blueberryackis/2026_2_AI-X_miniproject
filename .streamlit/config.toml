@@ -1,0 +1,10 @@
+[theme]
+# v6.0.2 UI 업데이트: 민트 그린 포인트 · 연한 그린 배경 · 짙은 그레이 본문 (시안 기준)
+primaryColor = "#2EAE6D"
+backgroundColor = "#F7FAF8"
+secondaryBackgroundColor = "#EEF5F1"
+textColor = "#1F2937"
+font = "sans serif"
+
+[client]
+toolbarMode = "minimal"

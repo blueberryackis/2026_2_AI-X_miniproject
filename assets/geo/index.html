@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>위치 확인</title></head>
+<body style="margin:0">
+<script>
+/* 약쏙! GPS 브리지 (v6.1.2)
+ * Streamlit 커스텀 컴포넌트 프로토콜(postMessage)만 쓰는 순수 HTML. 화면에는 아무것도 그리지 않는다.
+ * Python이 args.req 값을 올리면 그때 한 번만 navigator.geolocation을 호출하고,
+ * 결과({status, lat, lon, code, req})를 setComponentValue로 돌려준다. 권한 차단·실패도 같은 형식으로 보낸다. */
+(function () {
+  var lastReq = 0;
+
+  function send(type, data) {
+    var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
+    window.parent.postMessage(msg, "*");
+  }
+
+  function reply(payload) {
+    payload.req = lastReq;
+    send("streamlit:setComponentValue", { value: payload, dataType: "json" });
+  }
+
+  function locate() {
+    if (!navigator.geolocation) {
+      reply({ status: "unsupported", code: 0 });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        reply({ status: "ok", lat: pos.coords.latitude, lon: pos.coords.longitude, code: 0 });
+      },
+      function (err) {
+        // 1 = 권한 거부, 2 = 위치 확인 불가, 3 = 시간 초과
+        reply({ status: err.code === 1 ? "denied" : "error", code: err.code });
+      },
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 }
+    );
+  }
+
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || d.type !== "streamlit:render") return;
+    var req = (d.args && d.args.req) || 0;
+    if (req > 0 && req !== lastReq) {
+      lastReq = req;
+      locate();
+    }
+  });
+
+  send("streamlit:componentReady", { apiVersion: 1 });
+  send("streamlit:setFrameHeight", { height: 0 });
+})();
+</script>
+</body>
+</html>
