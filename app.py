@@ -795,8 +795,9 @@ def plan_routes(start, dest):
 
         # 버스 현위치: 지나가는 정류장 이름들 + (노선을 알면) 실제 버스 위치를 물어볼 번호
         bus_info = {"ahead": BUS_AHEAD, "city": low["city"] if low else None, "route_id": low["route_id"] if low else "",
-                    "stops": [{"name": bn, "lat": bp[0], "lon": bp[1]}, {"name": an, "lat": ap[0], "lon": ap[1]}]
-                    + stops.along(bp, ap, before=BUS_AHEAD)}
+                    "stops": sorted([{"name": bn, "at": 0}, {"name": an, "at": round(stops.dist_m(*bp, *ap))}]
+                                    + [x for x in stops.along(bp, ap, before=BUS_AHEAD) if x["name"] not in (bn, an)],
+                                    key=lambda x: x["at"])}
 
         def via_bus(first, last):
             return [_leg(first, s, bp, start["name"], bn, extra=3 if first in VEHICLES else 0),

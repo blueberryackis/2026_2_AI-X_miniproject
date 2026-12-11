@@ -118,18 +118,23 @@ def bus_positions(city, route_id):
         return []
 
 
-def along(a, b, before=0, within=1500):
-    """a→b 직선(a 앞쪽으로 before m 더 길게) 옆의 정류장 [{name, lat, lon}]. a, b: [위도, 경도]"""
+def along(a, b, before=0, within=1500, gap=400):
+    """a→b 직선(a 앞쪽으로 before m 더 길게) 옆의 정류장을 지나가는 순서로 [{name, at}].
+    at: a에서 b 쪽으로 간 거리(m), a보다 앞이면 음수. 같은 이름은 한 번만, 최소 gap m 간격으로 고른다."""
     ky, kx = 111320, 111320 * math.cos(math.radians(a[0]))
     dx, dy = (b[1] - a[1]) * kx, (b[0] - a[0]) * ky
     length = math.hypot(dx, dy) or 1
-    out = []
+    found = []
     for s in _local_all():
         x, y = (s["lon"] - a[1]) * kx, (s["lat"] - a[0]) * ky
         t = (x * dx + y * dy) / length             # 길을 따라 간 거리
         off = abs(x * dy - y * dx) / length        # 길에서 벗어난 거리
-        if -before - 200 <= t <= length + 200 and off <= within and s["name"] != "이름 없는 정류장":
-            out.append({"name": s["name"], "lat": s["lat"], "lon": s["lon"]})
+        if off <= within and (-before <= t <= -gap or gap <= t <= length - gap) and s["name"] != "이름 없는 정류장":
+            found.append((t, s["name"]))
+    out = []
+    for t, name in sorted(found):
+        if all(name != o["name"] and abs(t - o["at"]) >= gap for o in out):
+            out.append({"name": name, "at": round(t)})
     return out
 
 
