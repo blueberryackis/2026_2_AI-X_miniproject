@@ -31,6 +31,11 @@
   .veh { width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
          border: 3px solid #fff; box-shadow: 0 3px 12px rgba(0,0,0,.3); }
   .veh svg { width: 24px; height: 24px; fill: #fff; }
+  .bus { position: relative; }
+  .bus .lbl { position: absolute; left: 50%; top: -34px; transform: translateX(-50%); white-space: nowrap; background: #fff;
+              color: #2E7CF6; border: 2px solid #2E7CF6; font-size: 13px; font-weight: 800; padding: 3px 10px; border-radius: 999px;
+              box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .bus .lbl em { font-style: normal; background: #F0445B; color: #fff; font-size: 10px; border-radius: 6px; padding: 1px 5px; margin-right: 5px; }
   /* 아래 안내 (guide) */
   .sheet { padding: 18px 18px 4px; }
   .grab { width: 40px; height: 4px; border-radius: 4px; background: #DFE2E7; margin: -8px auto 14px; }
@@ -118,7 +123,7 @@ function onRender(c) {
     lastCmd = c.cmd ? c.cmd.n : null;
     if (c.mode === "guide") startGuide(); else startPick();
   }
-  if (c.mode === "pick") paintPick();
+  if (c.mode === "pick") paintPick(); else paintLive();
   if (c.cmd && c.cmd.n !== lastCmd) { lastCmd = c.cmd.n; command(c.cmd.action); }
 }
 
@@ -153,6 +158,50 @@ function vehIcon(kind) {
 function setVeh(kind, at) {
   if (veh) map.removeLayer(veh);
   veh = L.marker(at, {icon: vehIcon(kind), zIndexOffset: 1000}).addTo(map);
+}
+// ---------------------------------------------------------------- 버스 현위치
+function nearStop(l, p) {   // 지금 위치에서 가장 가까운 정류장 이름
+  let best = l.a, bd = Infinity;
+  for (const s of l.stops || []) { const d = meters(p, [s.lat, s.lon]); if (d < bd) { bd = d; best = s.name; } }
+  return best;
+}
+function busIcon(live) {
+  const k = CFG.kinds.bus, el = document.createElement("div");
+  el.className = "bus";
+  el.innerHTML = `<span class="lbl">${live ? "<em>실시간</em>" : ""}<span class="txt"></span></span>` +
+                 `<div class="veh" style="background:${k.color}">${k.icon}</div>`;
+  return L.divIcon({className: "", iconSize: [42, 42], iconAnchor: [21, 21], html: el});
+}
+function busAt(mk, name) {   // 버스 위의 '버스현위치:OO' 문구
+  const t = mk.options.icon.options.html.querySelector(".txt");
+  if (t) t.textContent = "버스현위치:" + name;
+}
+function busMarker(at, name, live) {
+  const mk = L.marker(at, {icon: busIcon(live), zIndexOffset: live ? 1100 : 1000}).addTo(map);
+  busAt(mk, name);
+  return mk;
+}
+let liveMks = [];
+function paintLive() {   // 실제 버스 (파이썬이 TAGO 버스위치 API로 받아 15초마다 보내 준다)
+  liveMks.forEach(m => map.removeLayer(m));
+  liveMks = (CFG.live || []).map(b => busMarker([b.lat, b.lon], b.stop || (b.route + "번"), true));
+}
+async function busComes(l, ms) {   // 시연용 버스가 정류장 앞쪽에서 탈 곳으로 온다
+  const r = (l.ahead || 800) / Math.max(1, meters(l.from, l.to));
+  const s = [l.from[0] + (l.from[0] - l.to[0]) * r, l.from[1] + (l.from[1] - l.to[1]) * r];
+  const mk = busMarker(s, nearStop(l, s));
+  map.fitBounds([s, l.from], {padding: [80, 80], animate: false});
+  const t0 = Date.now();
+  await new Promise(done => {
+    const iv = setInterval(() => {
+      const k = skip ? 1 : Math.min(1, (Date.now() - t0) / ms);
+      const p = [s[0] + (l.from[0] - s[0]) * k, s[1] + (l.from[1] - s[1]) * k];
+      mk.setLatLng(p); busAt(mk, nearStop(l, p));
+      if (k >= 1) { clearInterval(iv); done(); }
+    }, 150);
+  });
+  map.removeLayer(mk);
+  map.fitBounds(LEGS.flatMap(x => [x.from, x.to]), {padding: [44, 44], animate: false});
 }
 function startGuide() {
   $("fab").style.display = "none";
@@ -279,8 +328,9 @@ async function run() {
         status("bus", `${l.route ? l.route + "번 " : ""}저상버스 예약 완료`, "버스 단말기로 예약 알림을 보냈어요. 버스가 오고 있어요.",
                "저상버스를 예약했어요. 버스 단말기로 예약 알림을 보냈어요.");
       }
-      await pause(5000);
-      setVeh("bus", l.from);
+      await busComes(l, 7000);
+      if (veh) map.removeLayer(veh);
+      veh = busMarker(l.from, l.a);
       const nx = LEGS[cur + 1], nk = nx && CFG.kinds[nx.kind];
       const meet = nx && (nx.kind === "robot" || nx.kind === "chair");
       status("bus", `${l.route ? l.route + "번 " : ""}저상버스 타고 이동 중`,
@@ -298,7 +348,10 @@ async function run() {
           if (r >= 1 || skip) clearInterval(iv);
         }, 150);
       }
-      await move(l.from, l.to, ride, tick);
+      await move(l.from, l.to, ride, r => {
+        tick(r);
+        busAt(veh, nearStop(l, [l.from[0] + (l.to[0] - l.from[0]) * r, l.from[1] + (l.to[1] - l.from[1]) * r]));
+      });
       if (hubMk) map.removeLayer(hubMk);
       status("bus", `${l.b}에서 내렸어요`, "", `${l.b}에서 내렸어요.`);
       await pause(1500);

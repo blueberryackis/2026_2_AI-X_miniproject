@@ -52,6 +52,8 @@ KST = dt.timezone(dt.timedelta(hours=9))
 SEJONG = {"name": "세종 5-1생활권 (합강동)", "lat": 36.5274, "lon": 127.3349}
 WHERE_SEJONG, WHERE_GPS = "세종 5-1생활권 (시연)", "내 실제 위치 (GPS)"
 GPS_EVERY = 5        # 위치 확인 주기 (초)
+BUS_EVERY = 15       # 실제 버스 위치 확인 주기 (초)
+BUS_AHEAD = 1500     # 시연용 버스가 정류장 몇 m 앞에서 오기 시작할지
 INTRO_SECONDS = 2.4  # 로고 애니메이션 길이 (2초 + 사라지는 시간)
 
 # 디자인 색 (흰 바탕 + 민트 포인트 + 둥근 알약 버튼)
@@ -341,14 +343,14 @@ if (VOICE && SAY.text && said !== SAY.id) speak(SAY.text);
 def smart(hero=False):
     """스마트 캐릭터 + 말풍선. hero: 시작 화면처럼 크게 가운데."""
     data = S.say or {"id": "", "text": f"안녕하세요! 저는 {AI}예요."}
-    size = 104 if hero else 46
+    size = 64 if hero else 46
     page = themed(SMART_HTML.replace("__SAY__", json.dumps(data, ensure_ascii=False))
                   .replace("__MODE__", "hero" if hero else "row").replace("__CHAR__", smart_img(size))
                   .replace("__NAME__", f'<div class="name">{AI}</div>' if hero else "")
                   .replace("__VOICE__", "true" if S.voice else "false"))
     if hero:
         lines = -(-len(data["text"]) // 22)
-        embed(page, height=190 + 62 + lines * 27)
+        embed(page, height=size + 148 + lines * 27)
     else:
         lines = -(-len(data["text"]) // 24)
         embed(page, height=max(62, 28 + lines * 24))
@@ -791,9 +793,14 @@ def plan_routes(start, dest):
         route, wait = (low["route"], low["min"]) if low else ("", 6)
         bp, ap = [b["lat"], b["lon"]], [a["lat"], a["lon"]]
 
+        # 버스 현위치: 지나가는 정류장 이름들 + (노선을 알면) 실제 버스 위치를 물어볼 번호
+        bus_info = {"ahead": BUS_AHEAD, "city": low["city"] if low else None, "route_id": low["route_id"] if low else "",
+                    "stops": [{"name": bn, "lat": bp[0], "lon": bp[1]}, {"name": an, "lat": ap[0], "lon": ap[1]}]
+                    + stops.along(bp, ap, before=BUS_AHEAD)}
+
         def via_bus(first, last):
             return [_leg(first, s, bp, start["name"], bn, extra=3 if first in VEHICLES else 0),
-                    _leg("bus", bp, ap, bn, an, extra=wait, route=route),
+                    {**_leg("bus", bp, ap, bn, an, extra=wait, route=route), **bus_info},
                     _leg(last, ap, d, an, dest["name"], ready=last in VEHICLES)]
         cands.append(via_bus(hero, hero))
         if hero in VEHICLES:
@@ -909,6 +916,12 @@ def guide_voice(text):
         to_map("안내를 종료했어요.")
 
 
+def live_buses(legs):
+    """지금 경로의 버스 노선을 달리는 실제 버스들 (위치 API를 쓸 수 없으면 빈 목록)."""
+    return [{**b, "route": x["route"]} for x in legs if x["kind"] == "bus" and x.get("route_id")
+            for b in stops.bus_positions(x.get("city"), x["route_id"])]
+
+
 def page_guide():
     if not S.routes:
         to_map("", greet=True)
@@ -931,6 +944,12 @@ def page_guide():
     cfg = {"mode": "guide", "legs": r["legs"], "kinds": KINDS, "voice": S.voice, "cmd": S.cmd, "height": 330,
            "range": f"{hm(t0)} – {hm(t0 + dt.timedelta(minutes=r['min']))} · {dur(r['min'])}",
            "autobus": bool(S.wheelchair or S.stroller)}
+    live = any(x.get("route_id") for x in r["legs"])   # 노선을 알 때만 실제 버스 위치를 주기적으로 다시 확인
+    st.fragment(guide_map, run_every=BUS_EVERY if live else None)(cfg)
+
+
+def guide_map(cfg):
+    cfg = {**cfg, "live": live_buses(cfg["legs"])}
     ev = smartmap(cfg=cfg, key=f"guide_{S.guide_n}", default=None)
     if ev and ev.get("n") != S.map_ev:
         S.map_ev = ev["n"]

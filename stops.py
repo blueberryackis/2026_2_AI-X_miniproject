@@ -22,6 +22,7 @@ import realtime
 TAGO_URL = "http://apis.data.go.kr/1613000/BusSttnInfoInqireService/getCrdntPrxmtSttnList"
 ARRIVAL_URL = "http://apis.data.go.kr/1613000/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList"
 DATA = Path(__file__).parent / "data"
+POSITION_URL = "http://apis.data.go.kr/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList"
 LOCAL_CSVS = {"sejong_bus_stops.csv": "세종 (OpenStreetMap)", "bus_stops.csv": "서울시"}
 
 
@@ -75,7 +76,7 @@ def _arrivals(city, node, bucket):
     key = realtime.secret("DATA_GO_KEY")
     res = requests.get(ARRIVAL_URL, timeout=8, params={
         "serviceKey": key, "cityCode": city, "nodeId": node, "numOfRows": 40, "_type": "json"})
-    out = [{"route": str(i.get("routeno", "")), "min": max(0, round(int(i.get("arrtime", 0)) / 60)),
+    out = [{"route": str(i.get("routeno", "")), "route_id": str(i.get("routeid", "")), "city": city, "min": max(0, round(int(i.get("arrtime", 0)) / 60)),
             "left": int(i.get("arrprevstationcnt", 0)), "low": i.get("vehicletp") == "저상버스",
             "type": i.get("routetp", "")} for i in _items(res)]
     return sorted(out, key=lambda a: a["min"])
@@ -94,6 +95,42 @@ def arrivals(stop):
         if found:
             return found
     return []
+
+
+@lru_cache(maxsize=64)
+def _positions(city, route_id, bucket):
+    res = requests.get(POSITION_URL, timeout=5, params={
+        "serviceKey": realtime.secret("DATA_GO_KEY"), "cityCode": city, "routeId": route_id,
+        "numOfRows": 50, "_type": "json"})
+    res.raise_for_status()   # 활용신청 전이면 403
+    return [{"lat": float(i["gpslati"]), "lon": float(i["gpslong"]), "stop": str(i.get("nodenm") or ""),
+             "no": str(i.get("vehicleno") or "")} for i in _items(res)]
+
+
+def bus_positions(city, route_id):
+    """노선을 달리는 버스들의 실제 현위치 [{lat, lon, stop(지금 있는 정류장), no(차량번호)}].
+    공공데이터포털에서 '국토교통부_(TAGO)_버스위치정보'를 활용신청해야 나온다 (그 전에는 빈 목록)."""
+    if not (city and route_id and realtime.secret("DATA_GO_KEY")):
+        return []
+    try:
+        return _positions(city, route_id, int(time.time() // 15))
+    except Exception:
+        return []
+
+
+def along(a, b, before=0, within=1500):
+    """a→b 직선(a 앞쪽으로 before m 더 길게) 옆의 정류장 [{name, lat, lon}]. a, b: [위도, 경도]"""
+    ky, kx = 111320, 111320 * math.cos(math.radians(a[0]))
+    dx, dy = (b[1] - a[1]) * kx, (b[0] - a[0]) * ky
+    length = math.hypot(dx, dy) or 1
+    out = []
+    for s in _local_all():
+        x, y = (s["lon"] - a[1]) * kx, (s["lat"] - a[0]) * ky
+        t = (x * dx + y * dy) / length             # 길을 따라 간 거리
+        off = abs(x * dy - y * dx) / length        # 길에서 벗어난 거리
+        if -before - 200 <= t <= length + 200 and off <= within and s["name"] != "이름 없는 정류장":
+            out.append({"name": s["name"], "lat": s["lat"], "lon": s["lon"]})
+    return out
 
 
 @lru_cache(maxsize=1)
